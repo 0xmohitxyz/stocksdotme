@@ -11,6 +11,7 @@
     "treasury:create": "tsx scripts/create-treasury.ts",
     "treasury:show": "tsx scripts/create-treasury.ts --show",
     "mock:xstock": "tsx scripts/create-mock-xstock.ts",
+    "mock:verify": "tsx scripts/create-mock-xstock.ts --verify",
     "smoke:cctp": "tsx scripts/smoke-cctp.ts",
     "smoke:swap": "tsx scripts/smoke-swap.ts",
     "verify:stocks": "tsx scripts/verify-stocks.ts",
@@ -20,6 +21,7 @@
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.9",
+    "@solana/spl-token-metadata": "^0.1.6",
     "@solana/web3.js": "^1.98.0",
     "bs58": "^6.0.0",
     "dotenv": "^16.4.7",
