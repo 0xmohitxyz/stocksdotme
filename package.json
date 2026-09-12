@@ -14,6 +14,7 @@
     "smoke:cctp": "tsx scripts/smoke-cctp.ts",
     "smoke:swap": "tsx scripts/smoke-swap.ts",
     "verify:stocks": "tsx scripts/verify-stocks.ts",
+    "verify:cctp": "tsx scripts/verify-cctp.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
