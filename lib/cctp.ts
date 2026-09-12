@@ -25,6 +25,8 @@
  *      budget and the finality threshold must be set for it to engage.
  */
 
+import bs58 from "bs58";
+
 /** CCTP domain ids. Solana is 5 on both mainnet and devnet; Base is 6 on both. */
 export const CCTP_DOMAIN = { base: 6, solana: 5 } as const;
 
@@ -75,16 +77,23 @@ export interface Attestation {
 /**
  * Iris response shape.
  *
- * Deliberately loose. The published schema could not be fetched while this was
- * written (Circle's API reference host was unreachable and the list endpoint
- * requires a tx or nonce, so there was no real payload to inspect), and the one
- * documented quirk — `message` comes back as the literal string "0x" before the
- * attestation exists — suggests placeholder values elsewhere too. So every
- * field is optional, alternative spellings are accepted, and readiness is
- * decided by inspecting the values rather than trusting `status`.
+ * Now confirmed against a real Base Sepolia → Solana devnet burn
+ * (scripts/smoke-cctp.ts), which returned:
  *
- * FIRST REAL BURN: log the raw payload once and tighten this. `scripts/smoke-cctp.ts`
- * prints it.
+ *   status        "complete"
+ *   eventNonce    0x-prefixed hex, 32 bytes
+ *   message       0x-prefixed hex, 376 bytes for a V2 burn
+ *   attestation   0x-prefixed hex, 130 bytes
+ *   amount        decimal string of micro-USDC ("2000000")
+ *   feeExecuted   decimal string; 260 on a 2 USDC Fast transfer, i.e. 1.3 bps
+ *   mintRecipient **base58** for a Solana destination, NOT the hex bytes32 the
+ *                 EVM side passed in — see normaliseRecipient
+ *
+ * Still deliberately loose: every field optional, alternative spellings
+ * accepted, and readiness decided by inspecting the VALUES rather than
+ * trusting `status`. Circle publishes "0x" as the message and "PENDING" as the
+ * attestation before either exists, and submitting a placeholder produces an
+ * on-chain failure with no obvious cause.
  */
 interface IrisMessage {
   status?: string;
@@ -232,13 +241,41 @@ export function assertAttestationMatches(
 ): void {
   if (!a.mintRecipient) return; // Iris has not decoded the body yet
 
-  const got = a.mintRecipient.replace(/^0x/, "").toLowerCase();
-  const want = expectedRecipientHex.replace(/^0x/, "").toLowerCase();
+  const got = normaliseRecipient(a.mintRecipient);
+  const want = normaliseRecipient(expectedRecipientHex);
   if (got !== want) {
     throw new Error(
-      `CCTP attestation names recipient 0x${got}, expected the treasury USDC ` +
-        `account 0x${want}. Refusing to submit — this would mint to an account we ` +
-        `do not control.`
+      `CCTP attestation names recipient ${a.mintRecipient} (${got}), expected the ` +
+        `treasury USDC account ${want}. Refusing to submit — this would mint to an ` +
+        `account we do not control.`
+    );
+  }
+}
+
+/**
+ * A 32-byte recipient as lowercase hex, whatever form Iris gave it in.
+ *
+ * Measured on a real Base Sepolia → Solana devnet burn: Iris renders a Solana
+ * `mintRecipient` in its NATIVE base58 form, not as the hex bytes32 the EVM
+ * side passed in. Comparing the two as strings produced a false positive that
+ * aborted a perfectly good delivery — a guard that blocks correct behaviour is
+ * worse than no guard, because it trains you to bypass it.
+ */
+function normaliseRecipient(value: string): string {
+  const v = value.trim();
+
+  const hex = v.replace(/^0x/, "");
+  if (/^[0-9a-fA-F]{64}$/.test(hex)) return hex.toLowerCase();
+
+  // Anything else should be a base58 Solana address.
+  try {
+    const bytes = bs58.decode(v);
+    if (bytes.length === 32) return Buffer.from(bytes).toString("hex");
+    throw new Error(`decoded to ${bytes.length} bytes`);
+  } catch (e) {
+    throw new Error(
+      `Cannot read ${JSON.stringify(value)} as a 32-byte recipient ` +
+        `(neither hex nor base58: ${(e as Error).message}).`
     );
   }
 }

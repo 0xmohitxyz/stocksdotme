@@ -233,6 +233,46 @@ export function buildReceiveMessageInstruction(opts: {
   });
 }
 
+/**
+ * The accounts that are identical for every `receive_message` on a given
+ * cluster, for an Address Lookup Table.
+ *
+ * An ALT is not an optimisation here, it is a requirement. A CCTP V2 message is
+ * ~377 bytes and the instruction touches 18 unique accounts, which puts a
+ * legacy transaction at ~1264 bytes against Solana's 1232-byte limit. Measured,
+ * not predicted: the first real submission failed with exactly that. Dropping
+ * the compute-budget instruction saves about 9 bytes, so there is no way to
+ * squeeze under — the account keys have to move into a lookup table, where each
+ * costs 1 byte instead of 32.
+ *
+ * Deliberately excluded:
+ *   - `payer`, which must stay in the static keys because it signs
+ *   - `usedNonce`, which is derived from the message and so differs every time
+ *   - the recipient token account, which varies per order in the general case
+ *
+ * The remaining 15 are fixed per (cluster, mint, source domain), so one table
+ * serves every delivery forever.
+ */
+export function staticAccountsForLookupTable(a: ReceiveMessageAccounts): PublicKey[] {
+  return [
+    a.authorityPda,
+    a.messageTransmitter,
+    a.eventAuthority,
+    a.tokenMessenger,
+    a.remoteTokenMessenger,
+    a.tokenMinter,
+    a.localToken,
+    a.tokenPair,
+    a.custodyTokenAccount,
+    a.tokenMessengerEventAuthority,
+    a.feeRecipientTokenAccount,
+    MESSAGE_TRANSMITTER_PROGRAM,
+    TOKEN_MESSENGER_MINTER_PROGRAM,
+    TOKEN_PROGRAM_ID,
+    SystemProgram.programId,
+  ];
+}
+
 export interface AccountCheck {
   name: string;
   address: string;
