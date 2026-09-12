@@ -151,11 +151,11 @@ export async function fetchAttestation(
     throw new Error(`Iris ${res.status} for ${burnTxHash}: ${(await res.text()).slice(0, 200)}`);
   }
 
-  const body = (await res.json()) as { messages?: IrisMessage[] };
-  const msg = body.messages?.[0];
+  const payload = (await res.json()) as { messages?: IrisMessage[] };
+  const msg = payload.messages?.[0];
   if (!msg) return blank("unknown");
 
-  const body = msg.decodedMessage?.decodedMessageBody;
+  const msgBody = msg.decodedMessage?.decodedMessageBody;
 
   // Readiness is derived from the VALUES, not from `status`. Submitting the
   // "0x" placeholder as a message, or "PENDING" as a signature, produces a
@@ -171,10 +171,10 @@ export async function fetchAttestation(
     message,
     attestation,
     eventNonce: realValue(msg.eventNonce) ?? realValue(msg.nonce),
-    feeCollected: firstBigInt(body?.feeExecuted, body?.feeCollected),
-    amount: firstBigInt(body?.amount),
+    feeCollected: firstBigInt(msgBody?.feeExecuted, msgBody?.feeCollected),
+    amount: firstBigInt(msgBody?.amount),
     mintRecipient:
-      realValue(body?.mintRecipient) ?? realValue(msg.decodedMessage?.mintRecipient),
+      realValue(msgBody?.mintRecipient) ?? realValue(msg.decodedMessage?.mintRecipient),
   };
 }
 
