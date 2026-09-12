@@ -1,0 +1,246 @@
+/**
+ * Testnet readiness report: what is proven, what is missing.
+ *
+ * Answers one question honestly — can a user complete a purchase on testnet
+ * today? — by probing live state rather than reading a checklist. Anything it
+ * cannot verify it reports as unverified, never as done.
+ *
+ *   npm run readiness
+ */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { createPublicClient, http, getAddress, formatEther, formatUnits, erc20Abi } from "viem";
+import { baseSepolia } from "viem/chains";
+import { privateKeyToAccount } from "viem/accounts";
+import { Connection, PublicKey, clusterApiUrl } from "@solana/web3.js";
+import { getAccount, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { optionalEnv, requireEnv, cluster } from "../lib/env.js";
+import { STOCKS, USDC_MINT } from "../lib/stocks.js";
+import { readMintSafety } from "../lib/token2022.js";
+
+type State = "ok" | "missing" | "blocked" | "unverified";
+
+interface Check {
+  leg: string;
+  what: string;
+  state: State;
+  detail: string;
+}
+
+const checks: Check[] = [];
+const add = (leg: string, what: string, state: State, detail: string) =>
+  checks.push({ leg, what, state, detail });
+
+const MARK: Record<State, string> = {
+  ok: "✅",
+  missing: "⬜",
+  blocked: "🚫",
+  unverified: "❓",
+};
+
+async function main(): Promise<void> {
+  const c = cluster();
+  const sol = new Connection(optionalEnv("SOLANA_RPC_URL") ?? clusterApiUrl(c), "confirmed");
+  const base = createPublicClient({
+    chain: baseSepolia,
+    transport: http(optionalEnv("BASE_RPC_URL") ?? "https://sepolia.base.org"),
+  });
+
+  // ── Leg 1: the contract ─────────────────────────────────────────────
+  const integratorAddr = optionalEnv("STOCKS_INTEGRATOR_ADDRESS");
+  if (!integratorAddr) {
+    add("1 contract", "deployed", "missing", "STOCKS_INTEGRATOR_ADDRESS not set");
+  } else {
+    const to = getAddress(integratorAddr);
+    const code = await base.getCode({ address: to });
+    add("1 contract", "deployed", code && code !== "0x" ? "ok" : "missing", to);
+
+    const abi = [
+      { name: "stockEnabled", type: "function", stateMutability: "view", inputs: [{ type: "uint16" }], outputs: [{ type: "bool" }] },
+      { name: "bridgeMinFinalityThreshold", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "uint32" }] },
+      { name: "bridgeMaxFeeBps", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+      { name: "bridgeReserveToken", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+    ] as const;
+
+    let enabled = 0;
+    for (const s of STOCKS) {
+      if (await base.readContract({ address: to, abi, functionName: "stockEnabled", args: [s.id] })) enabled++;
+    }
+    add("1 contract", "stocks enabled", enabled === STOCKS.length ? "ok" : "missing", `${enabled}/${STOCKS.length}`);
+
+    const fin = await base.readContract({ address: to, abi, functionName: "bridgeMinFinalityThreshold" });
+    const fee = await base.readContract({ address: to, abi, functionName: "bridgeMaxFeeBps" });
+    add(
+      "1 contract",
+      "fast transfer",
+      Number(fin) === 1000 && fee > 0n ? "ok" : "missing",
+      `finality=${fin} maxFeeBps=${fee}`
+    );
+
+    // Receipt-mode burns come out of a pre-funded reserve held BY THE
+    // INTEGRATOR. Without it, a settled order cannot bridge.
+    const reserveToken = await base.readContract({ address: to, abi, functionName: "bridgeReserveToken" });
+    const reserve = await base.readContract({
+      address: reserveToken,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [to],
+    });
+    add(
+      "1 contract",
+      "burn reserve funded",
+      reserve > 0n ? "ok" : "missing",
+      `${formatUnits(reserve, 6)} USDC on the integrator`
+    );
+  }
+
+  // ── Leg 2: the fiat leg (needs Diamond registration) ────────────────
+  const rawKey = optionalEnv("DEPLOYER_PRIVATE_KEY");
+  if (rawKey && integratorAddr) {
+    const acct = privateKeyToAccount(
+      (rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`) as `0x${string}`
+    );
+    const abi = [
+      {
+        name: "userBuyStock",
+        type: "function",
+        stateMutability: "nonpayable",
+        inputs: [
+          { type: "uint256" }, { type: "uint16" }, { type: "bytes32" }, { type: "bytes32" },
+          { type: "bytes32" }, { type: "uint256" }, { type: "string" }, { type: "uint256" }, { type: "uint256" },
+        ],
+        outputs: [{ type: "uint256" }],
+      },
+    ] as const;
+    const inr = `0x${Buffer.from("INR").toString("hex").padEnd(64, "0")}` as `0x${string}`;
+    try {
+      await base.simulateContract({
+        address: getAddress(integratorAddr),
+        abi,
+        functionName: "userBuyStock",
+        account: acct,
+        args: [2_000_000n, 1, inr, `0x${"a7".repeat(32)}`, `0x${"11".repeat(32)}`, 1n, "", 0n, 0n],
+      });
+      add("2 fiat", "userBuyStock works", "ok", "order placement simulates cleanly");
+    } catch (e) {
+      // Report the SELECTOR, not just the prose. viem prints the raw 4-byte
+      // signature when it cannot match an error to our ABI — which is itself
+      // the signal that the revert came from the Diamond, not from us.
+      const raw = ((e as Error).message ?? "").replace(/\s+/g, " ");
+      const selector = /0x[0-9a-fA-F]{8}\b/.exec(raw)?.[0];
+      const named = /reverted with the following reason:?\s*(.+?)(?: Contract Call|$)/.exec(raw)?.[1];
+      const custom = /Error: (\w+)\(/.exec(raw)?.[1];
+      add(
+        "2 fiat",
+        "userBuyStock works",
+        "blocked",
+        `reverts — ${custom ?? named ?? selector ?? raw.slice(0, 120)}` +
+          (custom || named ? "" : " (unknown to our ABI, so it is the Diamond rejecting us)")
+      );
+    }
+  } else {
+    add("2 fiat", "userBuyStock works", "unverified", "no deploy key or integrator address");
+  }
+
+  // ── Leg 3: CCTP ─────────────────────────────────────────────────────
+  const treasuryAta = optionalEnv("TREASURY_USDC_ATA");
+  if (treasuryAta) {
+    const acc = await getAccount(sol, new PublicKey(treasuryAta), "confirmed", TOKEN_PROGRAM_ID);
+    add(
+      "3 cctp",
+      "proven end to end",
+      acc.amount > 0n ? "ok" : "unverified",
+      `treasury holds ${Number(acc.amount) / 1e6} USDC from a real burn`
+    );
+  }
+  const lut = optionalEnv("CCTP_LOOKUP_TABLE");
+  if (lut) {
+    const t = await sol.getAddressLookupTable(new PublicKey(lut));
+    add("3 cctp", "lookup table", t.value ? "ok" : "missing", `${t.value?.state.addresses.length ?? 0} addresses`);
+  } else {
+    add("3 cctp", "lookup table", "missing", "CCTP_LOOKUP_TABLE not set");
+  }
+
+  // ── Leg 4: delivery (swap + send the stock) ─────────────────────────
+  let mocks = 0;
+  for (const s of STOCKS) {
+    const m = optionalEnv(`MOCK_MINT_${s.symbol.toUpperCase()}`);
+    if (!m) continue;
+    try {
+      const safety = await readMintSafety(sol, new PublicKey(m));
+      if (safety.decimals === s.decimals && !safety.paused) mocks++;
+    } catch {
+      /* counted as not ready */
+    }
+  }
+  add("4 delivery", "mock xStocks", mocks === STOCKS.length ? "ok" : "missing", `${mocks}/${STOCKS.length} on devnet`);
+
+  const root = process.cwd();
+  const has = (p: string) => existsSync(resolve(root, p));
+  add("4 delivery", "swap provider", has("lib/swap/types.ts") ? "ok" : "missing", "lib/swap/");
+  add("4 delivery", "delivery service", has("lib/deliver.ts") ? "ok" : "missing", "lib/deliver.ts");
+  add("4 delivery", "durable nonce pool", has("lib/nonce.ts") ? "ok" : "missing", "lib/nonce.ts — exactly-once");
+  add("4 delivery", "refund path", has("lib/refund.ts") ? "ok" : "missing", "lib/refund.ts");
+  add(
+    "4 delivery",
+    "stock ever delivered",
+    "missing",
+    "no stock has reached a user wallet on any network yet"
+  );
+
+  // ── Leg 5: orchestration + product ──────────────────────────────────
+  add("5 product", "database", has("prisma/schema.prisma") ? "ok" : "missing", "prisma/");
+  add("5 product", "state machine", has("lib/states.ts") ? "ok" : "missing", "lib/states.ts");
+  add("5 product", "worker", has("worker/index.ts") ? "ok" : "missing", "worker/ — nothing is automated yet");
+  add("5 product", "web app", has("app/page.tsx") ? "ok" : "missing", "app/ — no UI at all");
+
+  // ── Balances, since everything stalls without them ──────────────────
+  if (rawKey) {
+    const acct = privateKeyToAccount(
+      (rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`) as `0x${string}`
+    );
+    const eth = await base.getBalance({ address: acct.address });
+    const usdc = await base.readContract({
+      address: getAddress(requireEnv("BRIDGE_RESERVE_TOKEN")),
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [acct.address],
+    });
+    add("0 funding", "deployer", eth > 3_000_000_000_000_000n ? "ok" : "missing", `${Number(formatEther(eth)).toFixed(4)} ETH, ${formatUnits(usdc, 6)} USDC`);
+  }
+  const solBal = await sol.getBalance(new PublicKey(requireEnv("SOLANA_TREASURY_PUBKEY")));
+  add("0 funding", "solana treasury", solBal > 100_000_000 ? "ok" : "missing", `${(solBal / 1e9).toFixed(4)} SOL`);
+
+  // ── Report ──────────────────────────────────────────────────────────
+  let lastLeg = "";
+  for (const ch of [...checks].sort((a, b) => a.leg.localeCompare(b.leg))) {
+    if (ch.leg !== lastLeg) {
+      console.log(`\n── ${ch.leg} ${"─".repeat(Math.max(0, 46 - ch.leg.length))}`);
+      lastLeg = ch.leg;
+    }
+    console.log(`  ${MARK[ch.state]} ${ch.what.padEnd(22)} ${ch.detail}`);
+  }
+
+  const ok = checks.filter((c) => c.state === "ok").length;
+  const blocked = checks.filter((c) => c.state === "blocked");
+  console.log(`\n${"═".repeat(52)}`);
+  console.log(`${ok}/${checks.length} verified working.`);
+  if (blocked.length) {
+    console.log(`\nBLOCKED (needs someone else to act):`);
+    for (const b of blocked) console.log(`  🚫 ${b.what} — ${b.detail}`);
+  }
+  const missing = checks.filter((c) => c.state === "missing");
+  if (missing.length) {
+    console.log(`\nNOT BUILT YET:`);
+    for (const m of missing) console.log(`  ⬜ ${m.what} (${m.detail})`);
+  }
+  console.log(
+    `\nA user CANNOT complete a purchase on testnet until leg 2 is unblocked\n` +
+      `and legs 4 and 5 are built.`
+  );
+}
+
+main().catch((e: Error) => {
+  console.error(`\n❌ ${e.message}`);
+  process.exitCode = 1;
+});

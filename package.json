@@ -17,6 +17,7 @@
     "verify:stocks": "tsx scripts/verify-stocks.ts",
     "verify:cctp": "tsx scripts/verify-cctp.ts",
     "lut:create": "tsx scripts/create-lookup-table.ts",
+    "readiness": "tsx scripts/check-readiness.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
