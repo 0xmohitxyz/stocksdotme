@@ -2,8 +2,12 @@
   "name": "stocks-me",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Buy tokenized US stocks on Solana with local fiat (UPI, PIX).",
   "scripts": {
+    "check:deployer": "tsx scripts/check-deployer.ts",
+    "find:deployment": "tsx scripts/find-deployment.ts",
+    "configure": "tsx scripts/configure-integrator.ts",
     "treasury:create": "tsx scripts/create-treasury.ts",
     "treasury:show": "tsx scripts/create-treasury.ts --show",
     "mock:xstock": "tsx scripts/create-mock-xstock.ts",
