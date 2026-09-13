@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+/*
+ * A dark, calm palette. The product is someone spending real money on a screen
+ * they have never seen before, so the visual job is reassurance, not delight —
+ * one accent, generous spacing, and state colours that mean exactly one thing
+ * each.
+ */
+@theme {
+  --color-ink: #07080b;
+  --color-surface: #0e1015;
+  --color-raised: #161a22;
+  --color-line: #242a36;
+
+  --color-body: #c2c9d6;
+  --color-muted: #7b8698;
+  --color-bright: #f2f5fa;
+
+  --color-accent: #5b8cff;
+  --color-accent-dim: #2f4a8c;
+
+  --color-good: #35d08a;
+  --color-warn: #f0b429;
+  --color-bad: #f2617a;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+}
+
+html {
+  background: var(--color-ink);
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-body);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers that change in place must not make the layout jump. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes shimmer {
+  0% { opacity: 0.45; }
+  50% { opacity: 1; }
+  100% { opacity: 0.45; }
+}
+.pulse {
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

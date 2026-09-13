@@ -1,0 +1,298 @@
+// stocks.me — the ledger.
+//
+// WHY SQLITE. The plan called for Postgres. This machine has neither Postgres
+// nor Docker, and installing a service during demo week is a risk with no
+// payoff, because none of the correctness argument depends on Postgres:
+//
+//   - Every claim is a version-guarded conditional UPDATE, not `FOR UPDATE
+//     SKIP LOCKED`. SQLite runs that identically.
+//   - The double-payout fence is UNIQUE constraints, which SQLite enforces.
+//   - One worker process writes; the web app mostly reads.
+//
+// The schema is written to be portable: no enums (SQLite has none — the union
+// types in lib/states.ts are the authority anyway, and a DB enum would be a
+// second place to forget), no Decimal (fiat is a string, see below), BigInt for
+// every raw on-chain amount. Moving to Postgres is a provider swap and a
+// migration, with no application changes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// One purchase. The unit of everything.
+model Order {
+  /// 32 bytes of randomness, hex. This IS the auth token for the public order
+  /// page — unguessable, so /api/orders/:id needs no login. Never sequential.
+  id String @id
+
+  /// The bytes32 handed to `userBuyStock`, binding this row to exactly one
+  /// on-chain order. Unique so a replayed Base log can only ever find one home.
+  ref String @unique
+
+  state   String
+  /// Optimistic concurrency. Every write goes through lib/transition.ts.
+  version Int    @default(0)
+
+  /// "testnet" | "mainnet". Persisted so records from the two can never mix
+  /// even if someone points one .env at the other's database.
+  environment String
+
+  // ─── What was ordered ──────────────────────────────────────────────
+  stockId  Int
+  symbol   String
+  /// The mint we will actually deliver: real xStock on mainnet, the devnet
+  /// Token-2022 lookalike on testnet. Pinned at creation so a registry edit
+  /// mid-flight cannot redirect a delivery.
+  mint     String
+  decimals Int
+
+  currency String
+  /// Fiat as a decimal STRING. SQLite has no exact decimal type and a float
+  /// here would be an accounting bug waiting to happen; nothing computes on
+  /// this value, it is displayed and reconciled.
+  fiatAmount String
+
+  /// The authoritative amount, in micro-USDC. All money maths uses this.
+  usdcAmountRaw BigInt
+
+  /// The buyer's Solana WALLET — the owner, not a token account. Validated
+  /// on-curve and not-token-owned at creation (see lib/token2022.ts).
+  solanaAddress String
+  /// Derived once, stored, and compared against on every verification. If this
+  /// and a fresh derivation ever disagree, something is very wrong.
+  destAta       String
+
+  /// The quote the buyer was shown, verbatim, as JSON. Kept for disputes: what
+  /// we promised is not recoverable from a later re-quote.
+  quoteSnapshot String
+
+  // ─── The fiat leg, on Base ─────────────────────────────────────────
+  p2pOrderId     String? @unique
+  p2pPlaceTxHash String? @unique
+  /// Base tx that contained DepositForBurn.
+  burnTxHash     String? @unique
+  /// Circle's event nonce — the on-chain replay-protection key.
+  cctpNonce      String? @unique
+  cctpMessage    String?
+  cctpAttestation String?
+  /// What Circle says it will mint: the burn MINUS the attestation fee. Always
+  /// below usdcAmountRaw, and it is this figure we swap, not the order amount.
+  mintedRaw      BigInt?
+  /// Solana receive_message signature.
+  mintSignature  String? @unique
+
+  // ─── Outcome ───────────────────────────────────────────────────────
+  deliveredRaw BigInt    @default(0)
+  refundedRaw  BigInt    @default(0)
+  failureCode  String?
+  /// Operator-facing detail. Never rendered to the buyer.
+  failureDetail String?
+  terminalAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Set by a job that wants to be left alone until this time (backoff).
+  nextAttemptAt DateTime @default(now())
+  attempts      Int      @default(0)
+
+  delivery Delivery?
+  events   OrderEvent[]
+
+  /// The job-claiming index. Workers scan (state, nextAttemptAt).
+  @@index([state, nextAttemptAt])
+  @@index([environment, createdAt])
+}
+
+/// AT MOST ONE PAYOUT PER ORDER, EVER.
+///
+/// The `orderId @unique` here is the outermost fence against double-paying. An
+/// order can have a delivery or a refund, never both, because both are rows in
+/// this table and there can only be one. Retries are child attempts.
+model Delivery {
+  id      String @id @default(cuid())
+  orderId String @unique
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  /// "SWAP_AND_SEND" | "REFUND_USDC"
+  kind String
+
+  /// The floor this payout must clear, in raw units of the delivered asset.
+  /// Set once from the first accepted quote; retries may raise it, never lower.
+  minOutRaw BigInt
+  /// The token account being credited. Token-2022 for stock, classic for USDC.
+  destAta   String
+  destMint  String
+
+  createdAt DateTime @default(now())
+
+  attempts DeliveryAttempt[]
+}
+
+/// One signed transaction. The crown-jewel constraints live here.
+model DeliveryAttempt {
+  id         String   @id @default(cuid())
+  deliveryId String
+  delivery   Delivery @relation(fields: [deliveryId], references: [id])
+
+  attempt Int
+
+  nonceAccount String
+  /// The nonce's value (a blockhash) at build time.
+  ///
+  /// A nonce's value changes only when a transaction consuming it commits —
+  /// INCLUDING when that transaction fails, because the runtime commits the
+  /// advance either way to stop replay. So with the unique constraint below,
+  /// at most one transaction can ever exist for a given nonce value: a retry
+  /// either rebroadcasts byte-identical bytes (network-deduplicated by
+  /// signature) or is refused by the database. There is no third case.
+  nonceValue   String
+
+  /// WRITTEN BEFORE BROADCAST. A crash between signing and sending is
+  /// recovered by looking this up on-chain instead of signing again.
+  signature String @unique
+  /// The exact bytes, base64. Rebroadcast must be byte-identical or the
+  /// signature changes and the fence is gone.
+  txBase64  String
+
+  minOutRaw BigInt
+  /// "SIGNED" | "SUBMITTED" | "CONFIRMED" | "ERRORED" | "FENCED"
+  status    String
+
+  /// What the ledger actually moved. The only evidence of delivery we accept.
+  observedOutRaw BigInt?
+  /// On-chain error, if it landed and reverted.
+  onChainError   String?
+
+  createdAt   DateTime  @default(now())
+  confirmedAt DateTime?
+
+  @@unique([deliveryId, attempt])
+  @@unique([nonceAccount, nonceValue])
+  @@index([status])
+}
+
+/// The durable nonce pool.
+///
+/// Durable nonces buy two things a recent blockhash cannot: the signature is
+/// computable before broadcast (so it can be written ahead), and the
+/// transaction never expires (so "not found" never means "definitely dead").
+model NonceAccount {
+  pubkey String @id
+  /// The account authorised to advance it — our treasury.
+  authority String
+
+  /// Exclusive lease. Unique, so two workers cannot hold the same nonce.
+  leasedOrderId String?   @unique
+  leasedAt      DateTime?
+
+  /// Last value we observed. Advisory only; always re-read before building.
+  lastKnownValue String?
+  healthy        Boolean @default(true)
+  note           String?
+
+  createdAt DateTime @default(now())
+
+  @@index([leasedOrderId, healthy])
+}
+
+/// Append-only. Drives the progress bar and is the audit trail.
+model OrderEvent {
+  id      String @id @default(cuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  /// Monotonic per order. Sent as the SSE `id:`, so a reconnecting client
+  /// provably cannot miss an intermediate state — which matters when each
+  /// state carries different copy.
+  seq Int
+
+  fromState String?
+  toState   String
+  kind      String
+
+  /// Makes event emission idempotent alongside the state guard.
+  dedupeKey String
+
+  /// Safe to show the buyer. Null means operator-only.
+  publicMessage String?
+  /// JSON. May contain signatures and addresses — NEVER sent to the browser.
+  data          String?
+  /// "worker:deliver" | "api:orders" | "admin:<name>" | "chain"
+  actor         String
+
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, seq])
+  @@unique([orderId, dedupeKey])
+  @@index([orderId, seq])
+}
+
+/// Every Base log we have acted on. Replaying a log is then a no-op.
+model ProcessedChainEvent {
+  txHash   String
+  logIndex Int
+  orderId  String?
+  kind     String
+  seenAt   DateTime @default(now())
+
+  @@id([txHash, logIndex])
+}
+
+/// Double-entry-ish treasury movements, so the books can be reconciled against
+/// both chains without trusting the order rows.
+model TreasuryMovement {
+  id String @id @default(cuid())
+
+  /// "base" | "solana"
+  chain     String
+  asset     String
+  /// "IN" | "OUT"
+  direction String
+  amountRaw BigInt
+  /// "CCTP_MINT" | "SWAP_SPEND" | "SWAP_FEE" | "ATA_RENT" | "REFUND" | "TX_FEE"
+  kind      String
+
+  orderId String?
+  /// Transaction signature or hash.
+  externalRef String
+  logIndex    Int    @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@unique([chain, externalRef, logIndex, asset, direction])
+  @@index([orderId])
+}
+
+/// Makes POST retries safe from the browser's side.
+model IdempotencyKey {
+  key          String   @id
+  route        String
+  requestHash  String
+  responseJson String
+  createdAt    DateTime @default(now())
+}
+
+/// Every admin action, including the ones that moved money.
+model AdminAudit {
+  id      String   @id @default(cuid())
+  actor   String
+  action  String
+  orderId String?
+  payload String
+  at      DateTime @default(now())
+
+  @@index([orderId])
+}
+
+/// Global spend breaker and per-stock halt switch, as rows so the worker and
+/// the web app see the same state without a shared process.
+model OperationalFlag {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

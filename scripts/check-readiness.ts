@@ -17,6 +17,8 @@ import { getAccount, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { optionalEnv, requireEnv, cluster } from "../lib/env.js";
 import { STOCKS, USDC_MINT } from "../lib/stocks.js";
 import { readMintSafety } from "../lib/token2022.js";
+import { db, applyPragmas } from "../lib/db.js";
+import { poolHealth } from "../lib/nonce.js";
 
 type State = "ok" | "missing" | "blocked" | "unverified";
 
@@ -39,6 +41,7 @@ const MARK: Record<State, string> = {
 };
 
 async function main(): Promise<void> {
+  await applyPragmas();
   const c = cluster();
   const sol = new Connection(optionalEnv("SOLANA_RPC_URL") ?? clusterApiUrl(c), "confirmed");
   const base = createPublicClient({
@@ -179,20 +182,65 @@ async function main(): Promise<void> {
   const has = (p: string) => existsSync(resolve(root, p));
   add("4 delivery", "swap provider", has("lib/swap/types.ts") ? "ok" : "missing", "lib/swap/");
   add("4 delivery", "delivery service", has("lib/deliver.ts") ? "ok" : "missing", "lib/deliver.ts");
-  add("4 delivery", "durable nonce pool", has("lib/nonce.ts") ? "ok" : "missing", "lib/nonce.ts — exactly-once");
-  add("4 delivery", "refund path", has("lib/refund.ts") ? "ok" : "missing", "lib/refund.ts");
+  add("4 delivery", "refund code", has("lib/refund.ts") ? "ok" : "missing", "lib/refund.ts");
+  // The only claim in this report that matters, and the only one worth reading
+  // from evidence rather than from the presence of a file. A delivery counts
+  // when a ledger delta was observed and recorded — see lib/deliver.ts.
+  const delivered = await db.order.findFirst({
+    where: { state: "DELIVERED", deliveredRaw: { gt: 0n } },
+    orderBy: { updatedAt: "desc" },
+    select: { symbol: true, deliveredRaw: true, solanaAddress: true, updatedAt: true },
+  });
   add(
     "4 delivery",
     "stock ever delivered",
-    "missing",
-    "no stock has reached a user wallet on any network yet"
+    delivered ? "ok" : "missing",
+    delivered
+      ? `${delivered.deliveredRaw} raw ${delivered.symbol} → ${delivered.solanaAddress.slice(0, 8)}… ` +
+        `on ${delivered.updatedAt.toISOString().slice(0, 16)}`
+      : "no stock has reached a user wallet on any network yet"
+  );
+
+  const refunded = await db.order.count({ where: { state: "REFUNDED_USDC" } });
+  add(
+    "4 delivery",
+    "refund proven",
+    refunded > 0 ? "ok" : "missing",
+    refunded > 0
+      ? `${refunded} order(s) automatically refunded as USDC`
+      : "the refund path has never actually run"
+  );
+
+  const pool = await poolHealth();
+  add(
+    "4 delivery",
+    "durable nonce pool",
+    pool.healthy > 0 ? "ok" : "missing",
+    `${pool.free} free of ${pool.total}` + (pool.stale ? `, ${pool.stale} STALE` : "")
   );
 
   // ── Leg 5: orchestration + product ──────────────────────────────────
-  add("5 product", "database", has("prisma/schema.prisma") ? "ok" : "missing", "prisma/");
+  const orders = await db.order.count();
+  add(
+    "5 product",
+    "database",
+    has("prisma/schema.prisma") ? "ok" : "missing",
+    `prisma/ — ${orders} order(s) recorded`
+  );
   add("5 product", "state machine", has("lib/states.ts") ? "ok" : "missing", "lib/states.ts");
-  add("5 product", "worker", has("worker/index.ts") ? "ok" : "missing", "worker/ — nothing is automated yet");
-  add("5 product", "web app", has("app/page.tsx") ? "ok" : "missing", "app/ — no UI at all");
+  add(
+    "5 product",
+    "worker",
+    has("worker/index.ts") ? "ok" : "missing",
+    "worker/ — polls and drives every leg"
+  );
+  add("5 product", "web app", has("app/page.tsx") ? "ok" : "missing", "app/ — picker, buy, progress, admin");
+  add(
+    "5 product",
+    "admin console",
+    has("app/admin/page.tsx") && optionalEnv("ADMIN_TOKEN") ? "ok" : "missing",
+    optionalEnv("ADMIN_TOKEN") ? "app/admin" : "app/admin exists but ADMIN_TOKEN is unset, so it is locked out"
+  );
 
   // ── Balances, since everything stalls without them ──────────────────
   if (rawKey) {
@@ -234,13 +282,35 @@ async function main(): Promise<void> {
     console.log(`\nNOT BUILT YET:`);
     for (const m of missing) console.log(`  ⬜ ${m.what} (${m.detail})`);
   }
-  console.log(
-    `\nA user CANNOT complete a purchase on testnet until leg 2 is unblocked\n` +
-      `and legs 4 and 5 are built.`
-  );
+  // The verdict, derived from the checks rather than written in by hand — a
+  // hardcoded conclusion is exactly the thing that goes stale and starts
+  // lying about the state of the project.
+  const fiatBlocked = blocked.some((b) => b.leg.startsWith("2"));
+  const everythingElse = checks.filter((c) => !c.leg.startsWith("2"));
+  const restWorks = everythingElse.every((c) => c.state === "ok");
+
+  console.log(`\n${"─".repeat(52)}`);
+  if (fiatBlocked && restWorks) {
+    console.log(
+      `Every leg works EXCEPT the fiat one, which is blocked on P2P.me\n` +
+        `whitelisting this integrator — not on code. A buyer cannot pay with\n` +
+        `rupees yet; everything downstream of a payment is proven end to end.\n\n` +
+        `  npm run dev:order -- --to <wallet>   substitutes for the fiat leg\n` +
+        `                                       and runs the rest for real.`
+    );
+  } else if (fiatBlocked) {
+    console.log(
+      `The fiat leg is blocked on whitelisting, and ${everythingElse.filter((c) => c.state !== "ok").length} ` +
+        `other thing(s)\nare not ready. See NOT BUILT YET above.`
+    );
+  } else {
+    console.log(`A buyer can complete a purchase on this configuration.`);
+  }
 }
 
-main().catch((e: Error) => {
-  console.error(`\n❌ ${e.message}`);
-  process.exitCode = 1;
-});
+main()
+  .catch((e: Error) => {
+    console.error(`\n❌ ${e.message}`);
+    process.exitCode = 1;
+  })
+  .finally(() => db.$disconnect());

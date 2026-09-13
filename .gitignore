@@ -28,9 +28,14 @@ next-env.d.ts
 /keys/
 /secrets/
 
-# prisma
-/prisma/*.db
-/prisma/*.db-journal
+# prisma — the database holds real order rows, including buyer wallet
+# addresses. Matched at any depth: a relative SQLite path resolves against the
+# schema's directory, so a misconfigured DATABASE_URL can put the file
+# somewhere the anchored patterns would miss.
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
 
 # logs
 *.log
