@@ -80,7 +80,9 @@ export const TERMINAL_STATES = new Set<OrderState>([
   "DELIVERED",
   "REFUNDED_USDC",
   "FIAT_CANCELLED",
-  "FIAT_EXPIRED",
+  // FIAT_EXPIRED is deliberately NOT here. It looks terminal to the buyer and
+  // the progress bar treats it as an ending, but the watcher keeps checking it
+  // on a slow cadence — see the note on its transitions.
   "PLACE_FAILED",
   "ABANDONED",
   "DELIVERY_UNVERIFIED",
@@ -236,7 +238,20 @@ export const TRANSITIONS: Readonly<Record<OrderState, readonly OrderState[]>> = 
   PARTIALLY_DELIVERED: ["MANUAL_REVIEW"],
   REFUNDED_USDC: [],
   FIAT_CANCELLED: [],
-  FIAT_EXPIRED: [],
+  /*
+   * NOT a dead end, and this is the one "terminal" state that must not be.
+   *
+   * Expiry is OUR timer, not the network's. A buyer whose merchant was slow, or
+   * who walked away and came back, can still complete the payment after we have
+   * given up watching closely — and if they do, the rupees are gone and the
+   * settlement lands on Base regardless of what our database believes.
+   *
+   * Refusing to act on that would mean taking someone's money and delivering
+   * nothing, on the strength of a timeout we chose. So the watcher keeps
+   * checking expired orders on a slow cadence, and a late settlement pulls the
+   * order back into the pipeline.
+   */
+  FIAT_EXPIRED: ["FIAT_CONFIRMED", "MANUAL_REVIEW"],
   PLACE_FAILED: [],
   ABANDONED: [],
   DELIVERY_UNVERIFIED: ["MANUAL_REVIEW"],

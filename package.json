@@ -16,6 +16,7 @@
     "nonce:create": "tsx scripts/create-nonce-pool.ts",
     "dev:order": "tsx scripts/dev-order.ts",
     "chaos": "tsx scripts/chaos.ts",
+    "fund:reserve": "tsx scripts/fund-reserve.ts",
     "inspect": "tsx scripts/inspect-order.ts",
     "verify:delivery": "tsx scripts/verify-delivery.ts",
     "check:deployer": "tsx scripts/check-deployer.ts",
@@ -37,6 +38,7 @@
     "check": "npm run typecheck && npm run check:transitions"
   },
   "dependencies": {
+    "@p2pdotme/widgets": "^1.9.0",
     "@prisma/client": "^6.19.3",
     "@solana/spl-token": "^0.4.9",
     "@solana/spl-token-metadata": "^0.1.6",

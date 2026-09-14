@@ -10,8 +10,27 @@ import { db } from "@/lib/db";
 import { toPublicOrder } from "@/lib/projection";
 import { baseExplorerUrl, explorerUrl } from "@/lib/solana";
 import { CURRENCIES, type CurrencyCode } from "@/lib/orders";
+import { optionalEnv } from "@/lib/env";
+import { baseAccount } from "@/lib/base";
 import { OrderProgress } from "@/components/OrderProgress";
 import { PaymentStep } from "@/components/PaymentStep";
+
+/**
+ * The address our hot wallet places orders from.
+ *
+ * Derived from the key rather than configured, so it cannot drift from whoever
+ * actually signed. Public information — it is the contract's deployer and
+ * appears on every order on Basescan — but it is derived server-side and passed
+ * down explicitly rather than exposed through the order API, because the public
+ * projection is an allow-list and this is not the buyer's business.
+ */
+function placerFromKey(): string | null {
+  try {
+    return baseAccount().address;
+  } catch {
+    return null;
+  }
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +55,16 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       {!view.charged && !view.terminal && (
         <PaymentStep
           orderId={id}
+          p2pOrderId={order.p2pOrderId}
+          // The address the Diamond knows this order by — our placer, not the
+          // buyer. See the note in PaymentStep.
+          placerAddress={optionalEnv("PLACER_ADDRESS") ?? placerFromKey()}
+          diamondAddress={optionalEnv("DIAMOND_ADDRESS") ?? null}
+          usdcAddress={optionalEnv("USDC_ADDRESS") ?? null}
+          chainId={Number(optionalEnv("CHAIN_ID", "84532"))}
+          rpcUrl={optionalEnv("BASE_RPC_URL") ?? null}
+          subgraphUrl={optionalEnv("NEXT_PUBLIC_SUBGRAPH_URL") ?? null}
+          currency={order.currency}
           fiatSymbol={CURRENCIES[order.currency as CurrencyCode]?.symbol ?? "₹"}
           fiatAmount={order.fiatAmount}
           usdAmount={view.usdcAmount}

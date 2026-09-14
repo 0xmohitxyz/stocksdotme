@@ -222,8 +222,21 @@ export async function retryBridge(orderId: string): Promise<WatchOutcome> {
   }
 }
 
-/** Orders that never got paid should not sit in the queue forever. */
-export async function expireStaleOrders(maxAgeMs = 30 * 60 * 1000): Promise<number> {
+/**
+ * Stop watching orders that were never paid — closely, at least.
+ *
+ * The window is generous on purpose. It is OUR timer, not the network's: a
+ * merchant can be slow to accept, and a buyer can wander off to their banking
+ * app and come back. Expiring at thirty minutes turned out to be short enough
+ * to catch a human simply taking their time.
+ *
+ * Expiry is not the end of the story either — `FIAT_EXPIRED` stays on the
+ * watcher's slow rota, so a payment that lands afterwards still pulls the order
+ * back into the pipeline. Anything else would mean pocketing a late payment.
+ */
+export async function expireStaleOrders(
+  maxAgeMs = Number(process.env.ORDER_EXPIRY_MS ?? 2 * 60 * 60 * 1000)
+): Promise<number> {
   const stale = await db.order.findMany({
     where: {
       state: { in: ["AWAITING_FIAT", "FIAT_ACCEPTED"] },

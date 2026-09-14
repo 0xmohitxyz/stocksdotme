@@ -58,6 +58,28 @@ const JOBS: Job[] = [
     batch: 20,
   },
   {
+    // Expiry is our timer, not the network's. A buyer who pays late still pays
+    // — the rupees leave and the settlement lands on Base whatever our database
+    // thinks — so expired orders stay on a slow rota rather than being written
+    // off. Dropping them would mean taking someone's money and delivering
+    // nothing because of a timeout we picked.
+    name: "watch-late",
+    states: ["FIAT_EXPIRED"],
+    run: async (orderId: string) => {
+      const result = await checkSettlement(orderId);
+      if (result === "waiting") {
+        // Back off hard: these are long shots, and they must not crowd out
+        // live orders on a shared RPC budget.
+        await db.order.update({
+          where: { id: orderId },
+          data: { nextAttemptAt: new Date(Date.now() + 10 * 60_000) },
+        });
+      }
+      return result;
+    },
+    batch: 3,
+  },
+  {
     name: "bridge",
     states: ["BRIDGE_UNBRIDGED"],
     run: retryBridge,

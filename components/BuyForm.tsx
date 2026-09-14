@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { WalletInput } from "./WalletInput";
+import { relayPublicKey } from "./relay";
 
 interface Quote {
   usdAmount: string;
@@ -105,10 +106,22 @@ export function BuyForm({
     setError(null);
     setSubmitting(true);
     try {
+      // MUST happen before placement. The merchant encrypts their UPI details
+      // to this key, and the key is generated here, in the buyer's browser —
+      // we never hold the private half. Sending the order without it produces
+      // a checkout that tracks correctly and can never show a QR.
+      const relayPubkey = await relayPublicKey();
+
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey.current },
-        body: JSON.stringify({ stockId, usdAmount: usd, currency, solanaAddress: address }),
+        body: JSON.stringify({
+          stockId,
+          usdAmount: usd,
+          currency,
+          solanaAddress: address,
+          ...(relayPubkey ? { relayPubkey } : {}),
+        }),
       });
       const body = (await res.json()) as { id?: string; error?: string };
       if (!res.ok || !body.id) {
