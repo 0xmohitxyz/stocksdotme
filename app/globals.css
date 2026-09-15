@@ -1,23 +1,31 @@
 @import "tailwindcss";
 
 /*
- * A dark, calm palette. The product is someone spending real money on a screen
- * they have never seen before, so the visual job is reassurance, not delight —
- * one accent, generous spacing, and state colours that mean exactly one thing
- * each.
+ * stocks.me — a phone-shaped app for buying US stocks with rupees.
+ *
+ * The audience is someone who has never held crypto and is about to spend real
+ * money on a screen they have not seen before. So the visual job is confidence,
+ * not delight: one accent, generous rests, and state colours that each mean
+ * exactly one thing.
+ *
+ * The money is the design. Balances and prices are set as display type —
+ * large, tabular, tight — and everything else stays quiet around them. That is
+ * the one place boldness is spent.
  */
 @theme {
   --color-ink: #07080b;
-  --color-surface: #0e1015;
-  --color-raised: #161a22;
-  --color-line: #242a36;
+  --color-surface: #101319;
+  --color-raised: #171b24;
+  --color-line: #232834;
 
-  --color-body: #c2c9d6;
-  --color-muted: #7b8698;
-  --color-bright: #f2f5fa;
+  --color-body: #c3cad7;
+  --color-muted: #78849a;
+  --color-bright: #f3f6fb;
 
-  --color-accent: #5b8cff;
-  --color-accent-dim: #2f4a8c;
+  /* Violet, from the payment app this sits alongside. One accent, no gradient. */
+  --color-accent: #7c5cff;
+  --color-accent-deep: #5b3fd6;
+  --color-accent-dim: #2a2352;
 
   --color-good: #35d08a;
   --color-warn: #f0b429;
@@ -39,25 +47,43 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Numbers that change in place must not make the layout jump. */
+/*
+ * Money. Tabular so a changing figure does not shuffle the layout, and tight
+ * so a large balance reads as one object rather than a row of digits.
+ */
+.money {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Safe area for the fixed action bar on phones with a home indicator. */
+.pb-safe {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
+}
+
 @keyframes shimmer {
-  0% { opacity: 0.45; }
+  0%, 100% { opacity: 0.45; }
   50% { opacity: 1; }
-  100% { opacity: 0.45; }
 }
 .pulse {
   animation: shimmer 1.8s ease-in-out infinite;
 }
 
+/* Keyboard focus must stay visible; the accent is bright enough to carry it. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
-  }
-  * {
+  .pulse { animation: none; }
+  *, *::before, *::after {
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

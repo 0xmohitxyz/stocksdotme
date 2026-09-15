@@ -7,12 +7,89 @@
  */
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
+import { PublicKey } from "@solana/web3.js";
 import { db, applyPragmas } from "@/lib/db";
 import { createOrder, isCurrency, OrderRejected } from "@/lib/orders";
 import { stockById } from "@/lib/stocks";
+import { project } from "@/lib/projection";
+import { formatUsdc } from "@/lib/money";
+import type { OrderState } from "@/lib/states";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/orders?wallet=<address> — this wallet's order history.
+ *
+ * Keyed on the DELIVERY ADDRESS rather than on an account id, because the
+ * wallet is the account: it is what the buyer signed in to obtain, what the
+ * chain records, and the only identifier that still means something if our
+ * database is restored from a backup.
+ *
+ * Returns the same allow-listed projection as the single-order endpoint, minus
+ * the fields a list does not need. Knowing a wallet address reveals only that
+ * wallet's orders, which is public on-chain information anyway.
+ */
+export async function GET(req: Request): Promise<NextResponse> {
+  await applyPragmas();
+
+  const url = new URL(req.url);
+  const wallet = url.searchParams.get("wallet")?.trim();
+  const limit = Math.min(Number(url.searchParams.get("limit") ?? 25), 100);
+
+  if (!wallet) return NextResponse.json({ error: "Which wallet?" }, { status: 400 });
+  try {
+    new PublicKey(wallet);
+  } catch {
+    return NextResponse.json({ error: `${wallet} is not a Solana address.` }, { status: 400 });
+  }
+
+  const rows = await db.order.findMany({
+    where: { solanaAddress: wallet },
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    select: {
+      id: true,
+      symbol: true,
+      stockId: true,
+      state: true,
+      usdcAmountRaw: true,
+      deliveredRaw: true,
+      refundedRaw: true,
+      decimals: true,
+      currency: true,
+      fiatAmount: true,
+      createdAt: true,
+    },
+  });
+
+  return NextResponse.json(
+    {
+      orders: rows.map((o) => {
+        const p = project(o.state as OrderState);
+        return {
+          id: o.id,
+          symbol: o.symbol,
+          stockId: o.stockId,
+          state: o.state,
+          step: p.step,
+          message: p.message,
+          tone: p.tone,
+          active: p.active,
+          terminal: p.terminal,
+          charged: p.charged,
+          usdcAmount: formatUsdc(o.usdcAmountRaw),
+          currency: o.currency,
+          fiatAmount: o.fiatAmount,
+          deliveredRaw: o.deliveredRaw > 0n ? o.deliveredRaw.toString() : null,
+          refundedUsdc: o.refundedRaw > 0n ? formatUsdc(o.refundedRaw) : null,
+          createdAt: o.createdAt.toISOString(),
+        };
+      }),
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
 
 interface Body {
   stockId?: number;

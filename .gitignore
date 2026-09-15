@@ -49,3 +49,7 @@ yarn-error.log*
 .vercel
 coverage/
 .turbo/
+
+# screenshots from browser verification
+*.png
+.playwright-mcp/

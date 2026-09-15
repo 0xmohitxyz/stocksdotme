@@ -1,24 +1,25 @@
 "use client";
 
 /**
- * Amount, wallet, buy.
+ * How much, and confirm.
  *
  * THE AMOUNT IS IN DOLLARS, NOT SHARES, and that is a product decision rather
- * than a convenience. Someone in Delhi thinks "I want to put two thousand
- * rupees into Apple", not "I want 0.0674 shares". Dollar-denominated buying
- * falls straight out of that, and it sidesteps the thing we genuinely cannot
- * promise: a share count. Up to five minutes pass between this screen and the
- * fiat settling, and the scaledUiAmount multiplier can move inside that window
- * on top of the price — so shares are shown as an estimate with a range, and
- * the exact figure comes off the ledger afterwards.
+ * than a convenience. Someone in Delhi thinks "I want two thousand rupees of
+ * Apple", not "I want 0.0674 shares". Dollar-denominated buying matches that,
+ * and it sidesteps the thing we genuinely cannot promise: a share count. Up to
+ * five minutes pass between this screen and the fiat settling, and the
+ * scaledUiAmount multiplier can move inside that window on top of the price. So
+ * shares are an estimate with a floor, and the exact figure comes off the
+ * ledger afterwards.
  *
- * The rupee figure is labelled approximate everywhere it appears. The P2P
- * network's own peers set the real rate when an order is matched; rendering a
- * precise-looking number here would be a lie by formatting.
+ * THE WALLET IS NO LONGER A FIELD. It used to be a paste box, which put the
+ * least forgiving input in the product — a mistyped address is unrecoverable —
+ * in front of people who do not own a wallet. Signing in creates one, and this
+ * screen just reports where the stock is going.
  */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { WalletInput } from "./WalletInput";
+import { useWallet } from "./WalletContext";
 import { relayPublicKey } from "./relay";
 
 interface Quote {
@@ -26,12 +27,9 @@ interface Quote {
   approxFiat: string;
   fiatSymbol: string;
   rail: string;
-  currency: string;
   referenceUsd: number;
-  gapBps: number;
   estimatedShares: number;
   sharesLow: number;
-  sharesHigh: number;
   marketOpen: boolean | null;
   blocked: string | null;
   warnings: string[];
@@ -39,8 +37,8 @@ interface Quote {
 
 const PRESETS = ["5", "10", "20", "50"] as const;
 const CURRENCIES = [
-  { code: "INR", label: "India · UPI" },
-  { code: "BRL", label: "Brazil · PIX" },
+  { code: "INR", label: "India", rail: "UPI" },
+  { code: "BRL", label: "Brazil", rail: "PIX" },
 ] as const;
 
 export function BuyForm({
@@ -55,16 +53,17 @@ export function BuyForm({
   slippageBps: number;
 }) {
   const router = useRouter();
-  const [usd, setUsd] = useState("20");
+  const { address: solanaAddress, authenticated } = useWallet();
+
+  const [usd, setUsd] = useState("10");
   const [currency, setCurrency] = useState<"INR" | "BRL">("INR");
-  const [address, setAddress] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // One idempotency key per form instance, not per click. A double-tap on a
-  // slow phone must reuse the same key or it creates two on-chain orders.
+  // One key per form instance, not per click: a double tap on a slow phone
+  // must reuse it, or it creates two on-chain orders.
   const idemKey = useRef(crypto.randomUUID());
 
   useEffect(() => {
@@ -103,13 +102,12 @@ export function BuyForm({
   }, [usd, currency, stockId]);
 
   async function submit() {
+    if (!solanaAddress) return;
     setError(null);
     setSubmitting(true);
     try {
-      // MUST happen before placement. The merchant encrypts their UPI details
-      // to this key, and the key is generated here, in the buyer's browser —
-      // we never hold the private half. Sending the order without it produces
-      // a checkout that tracks correctly and can never show a QR.
+      // Must happen before placement: the merchant encrypts their payment
+      // details to this key, and only this browser holds the other half.
       const relayPubkey = await relayPublicKey();
 
       const res = await fetch("/api/orders", {
@@ -119,90 +117,92 @@ export function BuyForm({
           stockId,
           usdAmount: usd,
           currency,
-          solanaAddress: address,
+          solanaAddress,
           ...(relayPubkey ? { relayPubkey } : {}),
         }),
       });
       const body = (await res.json()) as { id?: string; error?: string };
       if (!res.ok || !body.id) {
         setError(body.error ?? "We could not create the order. You have not been charged.");
-        // A new key: the failed attempt is settled, and reusing the key would
-        // replay its failure rather than genuinely retrying.
+        // A fresh key: the failed attempt is settled, and reusing the old one
+        // would replay its failure rather than genuinely retrying.
         idemKey.current = crypto.randomUUID();
         return;
       }
       router.push(`/order/${body.id}`);
     } catch {
-      setError("Could not reach us. Check your connection — you have not been charged.");
+      setError("Could not reach us. You have not been charged.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  const ready = !!quote && !quote.blocked && address.length > 30 && !submitting;
+  const ready = !!quote && !quote.blocked && !!solanaAddress && !submitting;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div>
-        <a href="/" className="text-muted hover:text-body text-xs">
-          ← all stocks
+        <a href="/buy" className="text-muted hover:text-body text-xs">
+          Back to stocks
         </a>
         <h1 className="text-bright mt-2 text-2xl font-semibold tracking-tight">
-          Buy {name} <span className="text-muted font-normal">{symbol}</span>
+          {name} <span className="text-muted font-normal">{symbol}</span>
         </h1>
       </div>
 
-      <section className="space-y-3">
-        <label className="text-muted block text-sm">How much?</label>
-        <div className="flex gap-2">
+      {/* The amount, as the largest thing on the screen. */}
+      <section className="border-line bg-surface rounded-2xl border p-5">
+        <div className="flex items-baseline justify-center gap-1">
+          <span className="text-muted text-2xl">$</span>
+          <input
+            value={usd}
+            onChange={(e) => setUsd(e.target.value.replace(/[^\d.]/g, ""))}
+            inputMode="decimal"
+            aria-label="Amount in US dollars"
+            className="money text-bright w-full max-w-[6ch] bg-transparent text-center text-[2.5rem] leading-none font-semibold outline-none"
+          />
+        </div>
+
+        {quote && (
+          <p className="text-muted mt-2 text-center text-sm">
+            about {quote.fiatSymbol}
+            {quote.approxFiat} with {quote.rail}
+          </p>
+        )}
+
+        <div className="mt-5 flex gap-2">
           {PRESETS.map((p) => (
             <button
               key={p}
               type="button"
               onClick={() => setUsd(p)}
-              className={`tabular flex-1 rounded-xl border px-3 py-3 text-sm font-medium transition ${
+              className={`tabular flex-1 rounded-xl border py-2.5 text-sm font-medium transition ${
                 usd === p
-                  ? "border-accent bg-[var(--color-accent-dim)]/25 text-bright"
-                  : "border-line bg-surface text-body hover:border-[var(--color-accent-dim)]"
+                  ? "border-accent bg-accent-dim/40 text-bright"
+                  : "border-line bg-raised text-body hover:border-[var(--color-accent-deep)]"
               }`}
             >
               ${p}
             </button>
           ))}
         </div>
-        <div className="border-line bg-surface flex items-center rounded-xl border px-4">
-          <span className="text-muted text-lg">$</span>
-          <input
-            value={usd}
-            onChange={(e) => setUsd(e.target.value.replace(/[^\d.]/g, ""))}
-            inputMode="decimal"
-            className="text-bright tabular w-full bg-transparent py-3 pl-1 text-lg outline-none"
-            aria-label="Amount in US dollars"
-          />
-          {quote && (
-            <span className="text-muted tabular shrink-0 text-sm">
-              ≈ {quote.fiatSymbol}
-              {quote.approxFiat}
-            </span>
-          )}
-        </div>
+      </section>
 
-        <div className="flex gap-2">
-          {CURRENCIES.map((c) => (
-            <button
-              key={c.code}
-              type="button"
-              onClick={() => setCurrency(c.code)}
-              className={`flex-1 rounded-xl border px-3 py-2 text-xs transition ${
-                currency === c.code
-                  ? "border-accent text-bright"
-                  : "border-line text-muted hover:text-body"
-              }`}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+      <section className="flex gap-2">
+        {CURRENCIES.map((c) => (
+          <button
+            key={c.code}
+            type="button"
+            onClick={() => setCurrency(c.code)}
+            className={`flex-1 rounded-xl border py-2.5 text-sm transition ${
+              currency === c.code
+                ? "border-accent text-bright"
+                : "border-line text-muted hover:text-body"
+            }`}
+          >
+            {c.label} <span className="text-xs opacity-70">{c.rail}</span>
+          </button>
+        ))}
       </section>
 
       {quote && (
@@ -210,19 +210,13 @@ export function BuyForm({
           <Row label={`${symbol} price`} value={`$${quote.referenceUsd.toFixed(2)}`} />
           <Row
             label="You should receive"
-            value={`≈ ${quote.estimatedShares.toFixed(6)} ${symbol}`}
+            value={`about ${quote.estimatedShares.toFixed(6)} ${symbol}`}
           />
-          {/*
-            The range is the promise; the point estimate above it is not. Saying
-            so plainly is better than a precise number we would have to walk
-            back.
-          */}
           <p className="text-muted text-xs leading-relaxed">
-            An estimate. We guarantee the dollar amount, not a share count — between now and
-            your payment settling, the price moves. You will get at least{" "}
-            <span className="text-body tabular">{quote.sharesLow.toFixed(6)}</span> {symbol} (
-            {(slippageBps / 100).toFixed(2)}% tolerance), and the exact figure is shown once it is
-            in your wallet.
+            We guarantee the dollar amount, not a share count — the price moves between now and
+            your payment settling. You will get at least{" "}
+            <span className="text-body tabular">{quote.sharesLow.toFixed(6)}</span> {symbol}, and
+            the exact figure appears once it is in your wallet.
           </p>
 
           {quote.warnings.map((w) => (
@@ -234,14 +228,22 @@ export function BuyForm({
         </section>
       )}
 
-      {quoting && !quote && <p className="text-muted pulse text-sm">Pricing…</p>}
+      {quoting && !quote && <p className="text-muted pulse text-center text-sm">Pricing</p>}
 
-      <section>
-        <WalletInput value={address} onChange={setAddress} />
-      </section>
+      {solanaAddress && (
+        <p className="text-muted text-center text-xs">
+          Going to your wallet {solanaAddress.slice(0, 6)}…{solanaAddress.slice(-6)}
+        </p>
+      )}
+
+      {!authenticated && (
+        <p className="border-warn/40 bg-warn/10 text-warn rounded-xl border px-4 py-3 text-sm">
+          Sign in first so we know where to send the stock.
+        </p>
+      )}
 
       {error && (
-        <p className="border-bad/40 bg-bad/10 text-bad rounded-xl border px-4 py-3 text-sm">
+        <p className="border-bad/40 bg-bad/10 text-bad rounded-xl border px-4 py-3 text-sm leading-relaxed">
           {error}
         </p>
       )}
@@ -250,17 +252,17 @@ export function BuyForm({
         type="button"
         disabled={!ready}
         onClick={submit}
-        className="bg-accent w-full rounded-xl px-4 py-4 font-medium text-white transition disabled:cursor-not-allowed disabled:opacity-40"
+        className="bg-accent hover:bg-accent-deep w-full rounded-2xl px-4 py-4 font-medium text-white transition disabled:cursor-not-allowed disabled:opacity-40"
       >
         {submitting
-          ? "Creating your order…"
+          ? "Creating your order"
           : quote
-            ? `Pay ${quote.fiatSymbol}${quote.approxFiat} with ${quote.rail}`
+            ? `Pay ${quote.fiatSymbol}${quote.approxFiat}`
             : "Continue"}
       </button>
 
       <p className="text-muted text-center text-xs">
-        You are not charged until you complete the payment on the next screen.
+        Nothing is charged until you complete the payment on the next screen.
       </p>
     </div>
   );
@@ -268,9 +270,9 @@ export function BuyForm({
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between">
+    <div className="flex items-baseline justify-between gap-4">
       <span className="text-muted">{label}</span>
-      <span className="text-bright tabular">{value}</span>
+      <span className="money text-bright text-right">{value}</span>
     </div>
   );
 }

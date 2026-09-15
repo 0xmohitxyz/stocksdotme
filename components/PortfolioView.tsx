@@ -1,37 +1,31 @@
 "use client";
 
 /**
- * The portfolio: one number, then the positions behind it.
+ * What this wallet holds, read from the chain.
  *
- * The number is the point. Someone who has bought a stock wants to know what
- * it is worth now, and everything else on the screen is subordinate to that —
- * hence the size, and hence the holdings being a quiet list underneath rather
- * than a table competing with it.
+ * Deliberately NOT built from our order rows. Our database knows what we
+ * delivered; the chain knows what the buyer has. Those differ the moment
+ * somebody sells, transfers, or buys the same token elsewhere — and a portfolio
+ * that quietly meant "things you bought from us" would be wrong in a way the
+ * user cannot see.
  *
- * Three things this is careful about, all of them ways a portfolio screen
- * routinely lies:
+ * Two rules it follows, both of them ways a balance screen routinely lies:
  *
- *   - A TOTAL THAT EXCLUDES SOMETHING SAYS SO. If a holding cannot be priced it
- *     is listed with no value and the total is marked partial. Silently
- *     dropping an unpriceable position understates what someone owns, which is
- *     the one direction a balance must never be wrong in.
- *   - IT READS THE CHAIN, NOT OUR RECORDS. A wallet that bought elsewhere, or
- *     sold, shows the truth. See lib/portfolio.ts.
- *   - FROZEN IS SHOWN. These mints carry a freeze authority. A holder whose
- *     account has been frozen owns something they cannot move, and finding that
- *     out at sell time would be worse than knowing now.
- *
- * The hide toggle exists because people check balances in public. It is
- * per-browser and remembered, which is the only part of this worth persisting.
+ *   - A TOTAL THAT EXCLUDES SOMETHING SAYS SO. An unpriceable holding is listed
+ *     without a value and the total is marked short. Silently dropping it
+ *     understates what someone owns, which is the one direction a balance must
+ *     never be wrong in.
+ *   - FROZEN IS SHOWN. These mints carry an issuer freeze authority. Finding
+ *     out at sell time that you own something you cannot move would be worse
+ *     than knowing now.
  */
 import { useCallback, useEffect, useState } from "react";
-import { WalletInput } from "./WalletInput";
+import { useWallet } from "./WalletContext";
 
 interface Holding {
   stockId: number;
   symbol: string;
   name: string;
-  raw: string;
   shares: number;
   priceUsd: number | null;
   valueUsd: number | null;
@@ -45,144 +39,89 @@ interface Portfolio {
   holdings: Holding[];
   usdc: { display: string };
   solLamports: string;
-  readAt: string;
 }
 
-const WALLET_KEY = "stocksme.wallet";
 const HIDDEN_KEY = "stocksme.balanceHidden";
 
 export function PortfolioView() {
-  const [wallet, setWallet] = useState("");
+  const { address: solanaAddress, authenticated } = useWallet();
   const [data, setData] = useState<Portfolio | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [hidden, setHidden] = useState(false);
 
   useEffect(() => {
     try {
-      setWallet(localStorage.getItem(WALLET_KEY) ?? "");
       setHidden(localStorage.getItem(HIDDEN_KEY) === "1");
     } catch {
-      /* private window; defaults are fine */
+      /* private window */
     }
   }, []);
 
-  const load = useCallback(async (address: string) => {
-    if (address.length < 32) return;
-    setLoading(true);
+  const load = useCallback(async (wallet: string) => {
     try {
-      const res = await fetch(`/api/portfolio?wallet=${address}`, { cache: "no-store" });
+      const res = await fetch(`/api/portfolio?wallet=${wallet}`, { cache: "no-store" });
       const body = (await res.json()) as Portfolio & { error?: string };
       if (!res.ok) {
-        setError(body.error ?? "Could not read that wallet.");
-        setData(null);
+        setError(body.error ?? "Could not read your wallet.");
       } else {
         setError(null);
         setData(body);
-        try {
-          localStorage.setItem(WALLET_KEY, address);
-        } catch {
-          /* nothing depends on remembering it */
-        }
       }
     } catch {
-      setError("Could not reach us. Check your connection.");
-    } finally {
-      setLoading(false);
+      setError("Could not reach us.");
     }
   }, []);
 
   useEffect(() => {
-    if (!wallet) return;
-    void load(wallet);
-    // Poll while the tab is open, so a delivery lands on screen without a
-    // refresh. The endpoint caches, so this is cheaper than it looks.
-    const t = setInterval(() => void load(wallet), 12_000);
+    if (!solanaAddress) return;
+    void load(solanaAddress);
+    const t = setInterval(() => void load(solanaAddress), 12_000);
     return () => clearInterval(t);
-  }, [wallet, load]);
+  }, [solanaAddress, load]);
 
-  function toggleHidden() {
+  function toggle() {
     setHidden((h) => {
       try {
         localStorage.setItem(HIDDEN_KEY, h ? "0" : "1");
       } catch {
-        /* per-browser convenience only */
+        /* convenience only */
       }
       return !h;
     });
   }
 
-  if (!wallet) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-bright text-2xl font-semibold tracking-tight">Your portfolio</h1>
-          <p className="text-muted mt-1 text-sm">
-            Any Solana wallet. We read the chain, so this works whether or not you bought here.
-          </p>
-        </div>
-        <WalletInput value={wallet} onChange={setWallet} />
-      </div>
-    );
-  }
+  if (!authenticated) return null;
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-start justify-between gap-4">
-        <h1 className="text-bright text-2xl font-semibold tracking-tight">Your portfolio</h1>
-        <button
-          onClick={() => {
-            setWallet("");
-            setData(null);
-            try {
-              localStorage.removeItem(WALLET_KEY);
-            } catch {
-              /* ignore */
-            }
-          }}
-          className="text-muted hover:text-body shrink-0 text-xs underline-offset-2 hover:underline"
-        >
-          change wallet
+    <div className="space-y-6">
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-bright text-2xl font-semibold tracking-tight">Portfolio</h1>
+        <button onClick={toggle} className="text-muted hover:text-body text-xs">
+          {hidden ? "Show" : "Hide"}
         </button>
       </div>
 
-      {/* The number. */}
       <section className="border-line bg-surface rounded-2xl border p-6 text-center">
-        <div className="mb-2 flex items-center justify-center gap-2">
-          <span className="text-muted text-xs tracking-wider uppercase">Total value</span>
-          <button
-            onClick={toggleHidden}
-            aria-label={hidden ? "Show balance" : "Hide balance"}
-            className="text-muted hover:text-body text-xs"
-          >
-            {hidden ? "show" : "hide"}
-          </button>
-        </div>
-
-        <div className="text-bright tabular text-4xl font-semibold sm:text-5xl">
+        <span className="text-muted text-sm">Total value</span>
+        <div className="money text-bright mt-2 text-[2.5rem] leading-none font-semibold">
           {hidden ? (
-            <span className="text-muted tracking-widest">••••••</span>
+            <span className="text-muted tracking-[0.2em]">••••</span>
           ) : data ? (
             `$${data.totalUsd.toFixed(2)}`
           ) : (
-            <span className="pulse text-muted">—</span>
+            <span className="pulse text-muted">$0.00</span>
           )}
         </div>
 
-        {/*
-          A total that leaves something out must say so, rather than quietly
-          understating what someone owns.
-        */}
         {data?.partial && !hidden && (
-          <p className="text-warn mt-2 text-xs">
-            One or more holdings could not be priced, so this is lower than your true total.
+          <p className="text-warn mt-2 text-xs leading-relaxed">
+            A holding could not be priced, so this is lower than your real total.
           </p>
         )}
 
         {data && !hidden && (
           <p className="text-muted mt-2 text-xs">
-            plus ${data.usdc.display} USDC ·{" "}
-            {(Number(data.solLamports) / 1e9).toFixed(4)} SOL
+            ${data.usdc.display} USDC and {(Number(data.solLamports) / 1e9).toFixed(4)} SOL
           </p>
         )}
       </section>
@@ -193,24 +132,22 @@ export function PortfolioView() {
         </p>
       )}
 
-      <section className="space-y-2">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-muted text-xs tracking-wider uppercase">Holdings</h2>
-          {loading && <span className="text-muted pulse text-xs">refreshing</span>}
+      {data?.holdings.length === 0 && (
+        <div className="border-line bg-surface rounded-2xl border p-6 text-center">
+          <p className="text-bright font-medium">Nothing here yet</p>
+          <p className="text-muted mt-1 text-sm">
+            Buy your first stock and it will show up within a minute.
+          </p>
+          <a
+            href="/buy"
+            className="bg-accent hover:bg-accent-deep mt-4 inline-block rounded-xl px-5 py-2.5 text-sm font-medium text-white transition"
+          >
+            Buy a stock
+          </a>
         </div>
+      )}
 
-        {data && data.holdings.length === 0 && (
-          <div className="border-line bg-surface rounded-2xl border p-5 text-center">
-            <p className="text-muted text-sm">Nothing in this wallet yet.</p>
-            <a
-              href="/"
-              className="text-accent mt-2 inline-block text-sm hover:underline"
-            >
-              Buy your first stock →
-            </a>
-          </div>
-        )}
-
+      <section className="space-y-2">
         {data?.holdings.map((h) => (
           <div
             key={h.stockId}
@@ -219,7 +156,6 @@ export function PortfolioView() {
             <div className="min-w-0">
               <div className="text-bright font-medium">
                 {h.name}
-                <span className="text-muted ml-2 text-sm font-normal">{h.symbol}</span>
                 {h.frozen && (
                   <span className="text-bad border-bad/40 ml-2 rounded border px-1.5 py-0.5 text-xs">
                     frozen
@@ -227,11 +163,11 @@ export function PortfolioView() {
                 )}
               </div>
               <div className="text-muted tabular mt-0.5 text-xs">
-                {hidden ? "••••" : h.shares.toFixed(6)} shares
-                {h.priceUsd !== null && ` · $${h.priceUsd.toFixed(2)} each`}
+                {hidden ? "••••" : h.shares.toFixed(6)} {h.symbol}
+                {h.priceUsd !== null && ` at $${h.priceUsd.toFixed(2)}`}
               </div>
             </div>
-            <div className="text-bright tabular shrink-0 text-right font-medium">
+            <div className="money text-bright shrink-0 text-right font-medium">
               {hidden ? "••••" : h.valueUsd !== null ? `$${h.valueUsd.toFixed(2)}` : "—"}
             </div>
           </div>
@@ -241,14 +177,13 @@ export function PortfolioView() {
       {data && data.holdings.some((h) => h.frozen) && (
         <p className="border-warn/40 bg-warn/10 text-warn rounded-xl border px-4 py-3 text-xs leading-relaxed">
           A holding is frozen. These tokens carry an issuer freeze authority, so the issuer can
-          stop an account transferring. You still own it; you cannot currently move it.
+          stop an account transferring. You still own it, but you cannot move it right now.
         </p>
       )}
 
       <p className="text-muted text-xs leading-relaxed">
-        Read live from Solana, so it reflects the wallet itself — including anything bought or
-        sold elsewhere. Prices are the issuer&rsquo;s reference price for the underlying share,
-        not the on-chain pool price.
+        Read live from Solana, so this reflects the wallet itself, including anything bought or
+        sold elsewhere. Prices are the issuer&rsquo;s reference price for the underlying share.
       </p>
     </div>
   );
