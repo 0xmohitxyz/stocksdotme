@@ -29,7 +29,8 @@ import {
   currencyToBytes32,
   integratorAddress,
   INTEGRATOR_ABI,
-  baseAccount,
+  availablePlacer,
+  freeBurnReserve,
   basePublicClient,
   baseWalletClient,
   randomRef,
@@ -276,6 +277,29 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
   const destAta = stockAta(mint, buyer);
   const usdcAmountRaw = parseUsdc(input.usdAmount);
 
+  // THE LAST CHECK BEFORE WE TAKE SOMEONE'S MONEY.
+  //
+  // `onOrderComplete` clamps the delivered amount to what the burn reserve can
+  // back, and clamping is correct on-chain — the money has arrived by then and
+  // reverting would strand it. But an exhausted reserve therefore settles as
+  // ZERO: the buyer's rupees are gone, nothing bridges, and no refund is
+  // possible because a refund pays out USDC that never reached Solana.
+  //
+  // So the reserve is checked HERE, while refusing still costs the buyer
+  // nothing. This is not a nicety: one $10 order drained the reserve and the
+  // next four settled against nothing before this existed.
+  const free = await freeBurnReserve();
+  if (free < usdcAmountRaw) {
+    throw new OrderRejected(
+      "RESERVE_EXHAUSTED",
+      free === 0n
+        ? `We cannot take orders right now — our bridge reserve is empty. This is ` +
+          `our problem, not yours, and nothing has been charged.`
+        : `The largest order we can complete right now is $${formatUsdc(free)}. ` +
+          `Our bridge reserve is low. Nothing has been charged.`
+    );
+  }
+
   const id = randomId();
   const ref = randomRef();
 
@@ -319,7 +343,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
   });
 
   try {
-    const { hash, orderId: p2pOrderId, blockNumber } = await placeOnBase({
+    const { hash, orderId: p2pOrderId, blockNumber, placer } = await placeOnBase({
       amount: usdcAmountRaw,
       stockId: stock.id,
       currency: input.currency,
@@ -338,6 +362,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
       publicMessage: `Scan the QR and pay with ${CURRENCIES[input.currency].rail}. You have not been charged yet.`,
       set: {
         p2pPlaceTxHash: hash,
+        placerAddress: placer,
         ...(p2pOrderId !== null ? { p2pOrderId: p2pOrderId.toString() } : {}),
       },
       data: { txHash: hash, p2pOrderId: p2pOrderId?.toString(), blockNumber: blockNumber?.toString() },
@@ -364,6 +389,9 @@ interface PlacementResult {
   hash: string;
   orderId: bigint | null;
   blockNumber: bigint | null;
+  /// Which placer sent it. Recorded on the order, because a later
+  /// confirmation must come from this same address or the Diamond refuses it.
+  placer: string;
 }
 
 async function placeOnBase(args: {
@@ -376,8 +404,11 @@ async function placeOnBase(args: {
   relayPubkey: string;
 }): Promise<PlacementResult> {
   const client = basePublicClient();
-  const wallet = baseWalletClient();
-  const account = baseAccount();
+  // Pick a placer with daily capacity left. The contract's limit is keyed on
+  // msg.sender, so with one wallet the whole platform stops at ten orders a
+  // day — see the note on placerKeys() in lib/base.ts.
+  const account = await availablePlacer();
+  const wallet = baseWalletClient(account);
 
   const params = [
     args.amount,
@@ -413,6 +444,7 @@ async function placeOnBase(args: {
     hash,
     orderId: logs[0]?.args.orderId ?? null,
     blockNumber: receipt.blockNumber,
+    placer: account.address,
   };
 }
 
@@ -422,6 +454,16 @@ async function placeOnBase(args: {
  * The one that matters today: the Diamond rejects any integrator it has not
  * registered, and it does so with a selector our ABI cannot name. Saying
  * "0xa5fa8d2b" to a user is useless; saying what it means is not.
+ */
+/**
+ * Turn a revert into something a person can act on.
+ *
+ * The fallback used to be a bare "We could not create the order", which is
+ * exactly as useful as it sounds: a real failure (the platform's daily cap)
+ * surfaced as that sentence, and finding out what actually happened meant
+ * decoding a 4-byte selector by hand. So the selector is now carried into the
+ * message whenever we cannot name the cause — an operator reading a screenshot
+ * should not have to come back and ask.
  */
 function explainPlacementFailure(message: string): string {
   if (/0xa5fa8d2b/i.test(message)) {
@@ -433,11 +475,31 @@ function explainPlacementFailure(message: string): string {
   }
   if (/StockNotEnabled/i.test(message)) return "That stock is not enabled on the contract.";
   if (/TxLimitExceeded/i.test(message)) return "That is over the per-order limit.";
-  if (/DailyLimitExceeded/i.test(message)) return "You have reached today's order limit.";
+
+  // The contract counts orders per SENDER, and we send every order from a pool
+  // of hot wallets — so this is our capacity, not the buyer's behaviour, and
+  // telling them "you have reached your limit" would be a lie.
+  if (/DailyLimitExceeded|0x194bd314/i.test(message)) {
+    return (
+      "We have hit the daily order limit on our side — the contract caps orders per " +
+      "sending wallet and ours are used up for today. It resets at midnight UTC. " +
+      "You have not been charged."
+    );
+  }
+  if (/InvalidSolanaRecipient/i.test(message)) return "That Solana address was not accepted.";
+  if (/CurrencyMismatch/i.test(message)) {
+    return "That currency does not match the payment circle we are configured for.";
+  }
   if (/insufficient funds/i.test(message)) {
     return "Our order wallet is out of gas. This is our problem, not yours — please try shortly.";
   }
-  return "We could not create the order. You were not charged.";
+
+  // Anything unrecognised: carry the selector out, so it is one lookup away
+  // rather than a mystery. `npm run decode -- <selector>` names it.
+  const selector = /0x[0-9a-fA-F]{8}\b/.exec(message)?.[0];
+  return selector
+    ? `We could not create the order (${selector}). You were not charged.`
+    : "We could not create the order. You were not charged.";
 }
 
 /** 32 bytes of randomness as the public order id: unguessable, so no login. */

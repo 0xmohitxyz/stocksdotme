@@ -21,15 +21,26 @@ async function main(): Promise<void> {
   if (process.argv.includes("--all")) return listAll();
 
   const wanted = process.argv.slice(2).find((a) => !a.startsWith("--"));
+  const include = {
+    delivery: { include: { attempts: true } },
+    events: { orderBy: { seq: "asc" } },
+  } as const;
+
+  // Ids are 64 hex characters and every other view of them — this script's own
+  // --all listing, the admin console, the logs — shows a 10-character prefix.
+  // Demanding the full id to look one up made the listing useless as a way in.
   const order = wanted
-    ? await db.order.findUnique({
-        where: { id: wanted },
-        include: { delivery: { include: { attempts: true } }, events: { orderBy: { seq: "asc" } } },
-      })
-    : await db.order.findFirst({
-        orderBy: { createdAt: "desc" },
-        include: { delivery: { include: { attempts: true } }, events: { orderBy: { seq: "asc" } } },
-      });
+    ? await db.order.findFirst({ where: { id: { startsWith: wanted } }, include })
+    : await db.order.findFirst({ orderBy: { createdAt: "desc" }, include });
+
+  if (wanted && !order) {
+    const near = await db.order.count({ where: { id: { startsWith: wanted.slice(0, 4) } } });
+    console.log(
+      `No order starting ${wanted}.` +
+        (near > 0 ? ` ${near} order(s) share its first four characters.` : "")
+    );
+    return;
+  }
 
   if (!order) {
     console.log("No orders. Create one with `npm run dev:order -- --to <wallet>`.");

@@ -37,7 +37,7 @@
 import { NextResponse } from "next/server";
 import { getAddress, isAddressEqual, toFunctionSelector, type Hex } from "viem";
 import { db } from "@/lib/db";
-import { basePublicClient, baseWalletClient, baseAccount, chain } from "@/lib/base";
+import { basePublicClient, baseWalletClient, placerByAddress, chain } from "@/lib/base";
 import { requireEnv } from "@/lib/env";
 import { moneyIsGood, isTerminal, type OrderState } from "@/lib/states";
 import { appendEvent } from "@/lib/transition";
@@ -78,7 +78,7 @@ export async function POST(
 
   const order = await db.order.findUnique({
     where: { id },
-    select: { id: true, state: true, p2pOrderId: true },
+    select: { id: true, state: true, p2pOrderId: true, placerAddress: true },
   });
   if (!order) return NextResponse.json({ error: "No such order." }, { status: 404 });
 
@@ -154,14 +154,29 @@ export async function POST(
 
   try {
     const client = basePublicClient();
-    const account = baseAccount();
+
+    // MUST be the wallet that placed this order. The Diamond authorises
+    // paidBuyOrder / cancelOrder against the placer, and we place from a pool,
+    // so "whichever placer is first" would be refused on chain for most orders.
+    const account = order.placerAddress ? placerByAddress(order.placerAddress) : null;
+    if (!account) {
+      return NextResponse.json(
+        {
+          error: order.placerAddress
+            ? `This order was placed by ${order.placerAddress}, and that key is not ` +
+              `loaded. Restore it in PLACER_PRIVATE_KEYS.`
+            : `This order predates placer tracking, so it cannot be confirmed automatically.`,
+        },
+        { status: 409 }
+      );
+    }
 
     // Simulate first. A revert here costs nothing and names the reason, where a
     // blind send costs gas and returns a hash that failed — and the widget
     // would show the buyer a success it did not get.
     await client.call({ account, to: diamond, data });
 
-    const hash = await baseWalletClient().sendTransaction({
+    const hash = await baseWalletClient(account).sendTransaction({
       account,
       chain: chain(),
       to: diamond,

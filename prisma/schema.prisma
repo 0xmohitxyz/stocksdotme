@@ -74,6 +74,13 @@ model Order {
   // ─── The fiat leg, on Base ─────────────────────────────────────────
   p2pOrderId     String? @unique
   p2pPlaceTxHash String? @unique
+  /// Which hot wallet placed this order.
+  ///
+  /// The Diamond only accepts paidBuyOrder / cancelOrder from the address that
+  /// placed the order, and we place from a POOL of wallets (the contract's
+  /// daily limit is keyed on msg.sender, so one wallet caps the whole platform
+  /// at ten orders a day). So the relay has to know which one, per order.
+  placerAddress  String?
   /// Base tx that contained DepositForBurn.
   burnTxHash     String? @unique
   /// Circle's event nonce — the on-chain replay-protection key.

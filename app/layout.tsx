@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { PrivyProvider } from "@/components/PrivyProvider";
 
 export const metadata: Metadata = {
   title: "stocks.me — US stocks, paid for in rupees",
@@ -17,14 +18,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="min-h-dvh antialiased">
+        <PrivyProvider>
         <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-5 py-6 sm:px-6">
-          <header className="mb-8 flex items-baseline justify-between">
+          <header className="mb-8 flex items-baseline justify-between gap-4">
             <a href="/" className="text-bright text-lg font-semibold tracking-tight">
               stocks<span className="text-accent">.me</span>
             </a>
-            <span className="text-muted text-xs">
-              {process.env.ENVIRONMENT === "mainnet" ? "mainnet" : "testnet"}
-            </span>
+            <nav className="flex items-baseline gap-4">
+              <a href="/portfolio" className="text-muted hover:text-bright text-sm transition">
+                Portfolio
+              </a>
+              <span className="text-muted text-xs">
+                {process.env.ENVIRONMENT === "mainnet" ? "mainnet" : "testnet"}
+              </span>
+            </nav>
           </header>
 
           <main className="flex-1">{children}</main>
@@ -53,6 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </p>
           </footer>
         </div>
+        </PrivyProvider>
       </body>
     </html>
   );

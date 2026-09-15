@@ -18,7 +18,9 @@
  * not wired up because it needs an app id we do not have yet; the interface
  * this component exposes — "give me an address" — does not change when it is.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { PrivyConnect } from "./PrivyConnect";
+import { privyEnabled } from "./PrivyProvider";
 
 interface InjectedProvider {
   isPhantom?: boolean;
@@ -35,9 +37,18 @@ declare global {
 export function WalletInput({
   value,
   onChange,
+  onBaseWallet,
 }: {
   value: string;
   onChange: (address: string) => void;
+  /**
+   * The buyer's Base wallet, when Privy gave them one.
+   *
+   * Passed up because an order placed from the buyer's own Base address has
+   * their address as `msg.sender`, which turns the contract's per-sender daily
+   * limit into a genuine per-buyer limit instead of a cap on everyone at once.
+   */
+  onBaseWallet?: (address: string | null) => void;
 }) {
   const [available, setAvailable] = useState<{ phantom: boolean; solflare: boolean }>({
     phantom: false,
@@ -84,6 +95,31 @@ export function WalletInput({
   return (
     <div className="space-y-3">
       <label className="text-muted block text-sm">Where should the stock go?</label>
+
+      {/*
+        Offered FIRST, and only when configured. The buyer this product is for
+        does not have a wallet — telling them to install one is the barrier we
+        exist to remove, so "continue with email" goes above "connect Phantom"
+        rather than below it as an afterthought.
+      */}
+      {privyEnabled && !value && (
+        <>
+          <PrivyConnect
+            onWallets={useCallback(
+              (w: { solana: string | null; base: string | null }) => {
+                if (w.solana) onChange(w.solana);
+                onBaseWallet?.(w.base);
+              },
+              [onChange, onBaseWallet]
+            )}
+          />
+          <div className="text-muted flex items-center gap-3 text-xs">
+            <span className="bg-line h-px flex-1" />
+            or use your own wallet
+            <span className="bg-line h-px flex-1" />
+          </div>
+        </>
+      )}
 
       {hasWallet && !manual && !value && (
         <div className="flex flex-wrap gap-2">
