@@ -20,7 +20,7 @@ import { db } from "./db.js";
 import { connection, usdcMint } from "./solana.js";
 import { environment } from "./env.js";
 import { STOCKS, maxOrderRawFor, mintFor, stockById, type Stock } from "./stocks.js";
-import { assertIsWalletNotTokenAccount, readMintSafety, stockAta } from "./token2022.js";
+import { assertIsWalletNotTokenAccount, assetAta, readMintSafety } from "./token2022.js";
 import { assertPriceSane, fetchReferencePrices, isUsEquityMarketOpen } from "./oracle.js";
 import { effectiveMultiplier, formatUsdc, parseUsdc, USDC_DECIMALS } from "./money.js";
 import { isStockHalted } from "./guards.js";
@@ -130,18 +130,32 @@ export async function buildQuote(
   const halt = await isStockHalted(stockId);
   if (halt) blocked = `${stock.symbol} is not available right now: ${halt}`;
 
-  const prices = await fetchReferencePrices([stock.mint]);
-  const price = prices.get(stock.mint);
+  /*
+   * A dollar costs a dollar.
+   *
+   * There is no reference feed for USDC and there should not be one: asking an
+   * oracle what a dollar is worth in dollars invites a price that is not
+   * exactly 1.0, and any deviation would be noise we then have to decide
+   * whether to act on. The stablecoin path is priced by definition and the
+   * sanity checks below — which exist to catch a dislocated POOL — have nothing
+   * to compare.
+   */
+  const price = stock.isStablecoin
+    ? { referenceUsd: 1, dexUsd: 1, gapBps: 0, liquidityUsd: 0, updatedAt: new Date() }
+    : (await fetchReferencePrices([stock.mint])).get(stock.mint);
+
   if (!price) {
     throw new OrderRejected(
       "NO_PRICE",
       `We cannot price ${stock.symbol} right now, so we will not quote it.`
     );
   }
-  try {
-    assertPriceSane(price, stock, 300);
-  } catch (e) {
-    blocked = (e as Error).message;
+  if (!stock.isStablecoin) {
+    try {
+      assertPriceSane(price, stock, 300);
+    } catch (e) {
+      blocked = (e as Error).message;
+    }
   }
 
   // The multiplier is a DISPLAY concern. It scales the share count the buyer
@@ -199,6 +213,8 @@ async function currentMultiplier(stock: Stock): Promise<number> {
   const hit = multiplierCache.get(mint);
   if (hit && Date.now() - hit.at < MULTIPLIER_CACHE_MS) return hit.value;
   try {
+    // Only Token-2022 assets have a multiplier; a stablecoin is 1:1.
+    if (stock.tokenProgram !== "token-2022") return 1;
     const safety = await readMintSafety(connection(), new PublicKey(mint));
     const value = safety.scaledUiAmount ? effectiveMultiplier(safety.scaledUiAmount) : 1;
     multiplierCache.set(mint, { at: Date.now(), value });
@@ -274,7 +290,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
 
   const env = environment();
   const mint = new PublicKey(mintFor(stock, env));
-  const destAta = stockAta(mint, buyer);
+  const destAta = assetAta(stock.tokenProgram, mint, buyer);
   const usdcAmountRaw = parseUsdc(input.usdAmount);
 
   // THE LAST CHECK BEFORE WE TAKE SOMEONE'S MONEY.
@@ -511,10 +527,13 @@ function randomId(): string {
 
 /** The catalogue, with live prices, for the picker. */
 export async function listStocksWithPrices() {
-  const prices = await fetchReferencePrices(STOCKS.map((s) => s.mint));
+  // Stablecoins are not on the price feed and do not need to be.
+  const priced = STOCKS.filter((s) => !s.isStablecoin);
+  const prices = await fetchReferencePrices(priced.map((s) => s.mint));
+
   return Promise.all(
     STOCKS.map(async (s) => {
-      const p = prices.get(s.mint);
+      const p = s.isStablecoin ? { referenceUsd: 1, gapBps: 0 } : prices.get(s.mint);
       return {
         id: s.id,
         symbol: s.symbol,
@@ -523,6 +542,7 @@ export async function listStocksWithPrices() {
         gapBps: p?.gapBps ?? null,
         liquidityUsd: s.liquidityUsd,
         maxOrderUsd: formatUsdc(maxOrderRawFor(s), 0),
+        isStablecoin: s.isStablecoin ?? false,
         halted: await isStockHalted(s.id),
       };
     })

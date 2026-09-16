@@ -137,6 +137,9 @@ export function BuyForm({
     }
   }
 
+  // A stablecoin is bought at face value, so several of the warnings and
+  // framings written for equities do not apply to it.
+  const isStable = symbol === "USDC";
   const ready = !!quote && !quote.blocked && !!solanaAddress && !submitting;
 
   return (
@@ -207,16 +210,37 @@ export function BuyForm({
 
       {quote && (
         <section className="border-line bg-surface space-y-3 rounded-2xl border p-4 text-sm">
-          <Row label={`${symbol} price`} value={`$${quote.referenceUsd.toFixed(2)}`} />
+          {/* "USDC price: $1.00" is a row that tells nobody anything. */}
+          {!isStable && (
+            <Row label={`${symbol} price`} value={`$${quote.referenceUsd.toFixed(2)}`} />
+          )}
           <Row
-            label="You should receive"
-            value={`about ${quote.estimatedShares.toFixed(6)} ${symbol}`}
+            label="You receive"
+            value={
+              isStable
+                ? `${quote.estimatedShares.toFixed(2)} ${symbol}`
+                : `about ${quote.estimatedShares.toFixed(6)} ${symbol}`
+            }
           />
           <p className="text-muted text-xs leading-relaxed">
-            We guarantee the dollar amount, not a share count — the price moves between now and
-            your payment settling. You will get at least{" "}
-            <span className="text-body tabular">{quote.sharesLow.toFixed(6)}</span> {symbol}, and
-            the exact figure appears once it is in your wallet.
+            {/*
+              The share-count caveat is true of a stock and false of a dollar.
+              Repeating it for USDC would be a warning about a risk that does
+              not exist, which teaches people to ignore the ones that do.
+            */}
+            {isStable ? (
+              <>
+                One dollar, every time. Nothing is swapped and there is no price to move, so
+                the amount you see is the amount that arrives.
+              </>
+            ) : (
+              <>
+                We guarantee the dollar amount, not a share count — the price moves between now
+                and your payment settling. You will get at least{" "}
+                <span className="text-body tabular">{quote.sharesLow.toFixed(6)}</span> {symbol},
+                and the exact figure appears once it is in your wallet.
+              </>
+            )}
           </p>
 
           {quote.warnings.map((w) => (

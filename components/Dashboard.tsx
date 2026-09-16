@@ -206,12 +206,24 @@ export function Dashboard() {
   );
 }
 
+/**
+ * The four things you can do, as icons.
+ *
+ * The second line of explanatory text is gone. Four tiles reading "Buy / with
+ * UPI", "Sell / for USDC" made the row a paragraph — a lot of words for
+ * destinations that never change, on the screen someone sees most often. A
+ * shape learned once is faster to hit than a label read every time.
+ *
+ * The label stays under each icon rather than being dropped for a tooltip:
+ * these are not universally understood glyphs, and an icon-only row is a
+ * memory test the first few times.
+ */
 function Actions() {
   const items = [
-    { href: "/buy", label: "Buy", hint: "with UPI" },
-    { href: "/sell", label: "Sell", hint: "for USDC" },
-    { href: "/orders", label: "Orders", hint: "your history" },
-    { href: "/support", label: "Help", hint: "how it works" },
+    { href: "/buy", label: "Buy", icon: <ArrowDown /> },
+    { href: "/sell", label: "Sell", icon: <ArrowUp /> },
+    { href: "/orders", label: "Orders", icon: <Receipt /> },
+    { href: "/support", label: "Help", icon: <Question /> },
   ];
   return (
     <section className="grid grid-cols-4 gap-2">
@@ -219,13 +231,52 @@ function Actions() {
         <a
           key={a.href}
           href={a.href}
-          className="border-line bg-surface hover:border-accent flex flex-col items-center gap-1 rounded-2xl border px-2 py-4 text-center transition"
+          className="border-line bg-surface hover:border-accent group flex flex-col items-center gap-2 rounded-2xl border px-2 py-4 text-center transition"
         >
+          <span className="bg-accent-dim text-accent flex h-9 w-9 items-center justify-center rounded-full">
+            {a.icon}
+          </span>
           <span className="text-bright text-xs font-medium">{a.label}</span>
-          <span className="text-muted text-[0.65rem] leading-tight">{a.hint}</span>
         </a>
       ))}
     </section>
+  );
+}
+
+/* Direction is the whole distinction between buy and sell, so the two arrows
+   are mirrored rather than being different pictures. */
+function ArrowDown() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <path d="M9 3.5v11M4.5 10 9 14.5 13.5 10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ArrowUp() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <path d="M9 14.5v-11M4.5 8 9 3.5 13.5 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Receipt() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <path d="M4 2.5h10v13l-2-1.3-1.7 1.3L9 14.2 7.3 15.5 5.6 14.2 4 15.5v-13Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M6.6 6.2h4.8M6.6 9.2h3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Question() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <circle cx="9" cy="9" r="6.6" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M7.2 7.1a1.9 1.9 0 1 1 2.4 1.9v1.1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="9.1" cy="12.4" r="0.85" fill="currentColor" />
+    </svg>
   );
 }
 

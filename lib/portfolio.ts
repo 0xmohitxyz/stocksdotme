@@ -23,7 +23,7 @@ import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { connection, usdcMint } from "./solana.js";
 import { environment } from "./env.js";
 import { STOCKS, mintFor, type Stock } from "./stocks.js";
-import { stockAta, usdcAta, readMintSafety } from "./token2022.js";
+import { assetAta, usdcAta, readMintSafety } from "./token2022.js";
 import { fetchReferencePrices } from "./oracle.js";
 import { effectiveMultiplier, formatUsdc, uiSharesFromRaw, USDC_DECIMALS } from "./money.js";
 
@@ -80,7 +80,10 @@ export async function readPortfolio(walletAddress: string): Promise<Portfolio> {
     } catch {
       continue;
     }
-    tracked.push({ stock, mint, ata: stockAta(mint, owner) });
+    // USDC is reported separately below, so listing it as a holding too would
+    // double-count it in the total.
+    if (stock.isStablecoin) continue;
+    tracked.push({ stock, mint, ata: assetAta(stock.tokenProgram, mint, owner) });
   }
 
   const usdcAccount = usdcAta(usdcMint(), owner);

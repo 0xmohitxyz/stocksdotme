@@ -48,6 +48,26 @@ export interface Stock {
   maxImpactBps: number;
   /** Slippage we ask Jupiter for. Never leave this to Jupiter's 500bps default. */
   slippageBps: number;
+
+  /**
+   * Which SPL program owns this mint.
+   *
+   * xStocks are Token-2022; USDC is the classic program. The two derive
+   * DIFFERENT associated token accounts for the same owner and mint, so
+   * anything that touches an ATA has to know which. Defaulting this would
+   * reintroduce exactly the bug lib/token2022.ts exists to prevent.
+   */
+  tokenProgram: "token-2022" | "token";
+
+  /**
+   * True for a stablecoin bought or sold at face value.
+   *
+   * Set on USDC, which is deliverable through the same fiat pipeline as a
+   * stock but needs no swap: the bridged dollars ARE the asset. Everything
+   * downstream — the nonce, the write-ahead, the ledger-delta check — is
+   * unchanged; only the middle step differs.
+   */
+  isStablecoin?: boolean;
 }
 
 /**
@@ -69,6 +89,7 @@ export const STOCKS: readonly Stock[] = [
     liquidityUsd: 901_377,
     maxImpactBps: 150,
     slippageBps: 75,
+    tokenProgram: "token-2022",
   },
   {
     id: 2,
@@ -84,6 +105,7 @@ export const STOCKS: readonly Stock[] = [
     liquidityUsd: 1_247_024,
     maxImpactBps: 150,
     slippageBps: 75,
+    tokenProgram: "token-2022",
   },
   {
     id: 3,
@@ -99,6 +121,7 @@ export const STOCKS: readonly Stock[] = [
     liquidityUsd: 1_902_339,
     maxImpactBps: 150,
     slippageBps: 75,
+    tokenProgram: "token-2022",
   },
   {
     id: 4,
@@ -114,6 +137,33 @@ export const STOCKS: readonly Stock[] = [
     liquidityUsd: 4_545_378,
     maxImpactBps: 150,
     slippageBps: 75,
+    tokenProgram: "token-2022",
+  },
+  {
+    /*
+     * USDC, bought with fiat. Not a stock, but deliverable through the same
+     * pipeline — the bridged dollars ARE the asset, so the delivery leg
+     * transfers instead of swapping. Everything else is unchanged: the same
+     * durable nonce, the same write-ahead signature, the same ledger-delta
+     * confirmation.
+     *
+     * Id 100 keeps stablecoins out of the 1-99 range stocks use, so the two can
+     * never be confused at a glance in a log or an on-chain event. Like every
+     * id here it is pinned forever.
+     */
+    id: 100,
+    symbol: "USDC",
+    name: "US Dollar",
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    decimals: 6,
+    // No equity behind it, so no feeds.
+    pyth: { oracle: "", equity: "", redemption: "" },
+    // A dollar is a dollar: no pool to drain, no impact, no slippage to allow.
+    liquidityUsd: Number.MAX_SAFE_INTEGER,
+    maxImpactBps: 0,
+    slippageBps: 0,
+    tokenProgram: "token",
+    isStablecoin: true,
   },
 ] as const;
 
@@ -159,6 +209,13 @@ export function stockBySymbol(symbol: string): Stock | undefined {
  * failure paths testable, which mainnet AAPLx never could be.
  */
 export function mintFor(stock: Stock, env: Environment): string {
+  // A stablecoin is real on both clusters — Circle issues USDC on devnet too —
+  // so there is nothing to mock and mocking it would be worse: a fake dollar
+  // would break the one asset whose whole value is that it is not fake.
+  if (stock.isStablecoin) {
+    return env === "mainnet" ? USDC_MINT.mainnet : USDC_MINT.devnet;
+  }
+
   if (env === "mainnet") return stock.mint;
   const key = `MOCK_MINT_${stock.symbol.toUpperCase()}`;
   const mock = process.env[key];

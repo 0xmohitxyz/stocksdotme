@@ -79,6 +79,36 @@ export function usdcAta(mint: PublicKey, owner: PublicKey): PublicKey {
   );
 }
 
+/** Which program owns an asset's mint. */
+export type TokenProgramKind = "token-2022" | "token";
+
+export function programIdFor(kind: TokenProgramKind): PublicKey {
+  return kind === "token-2022" ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
+}
+
+/**
+ * The associated token account for an asset, under ITS program.
+ *
+ * Since USDC became deliverable alongside the stocks, the delivery path can no
+ * longer assume Token-2022. The two programs derive DIFFERENT addresses for the
+ * same owner and mint, and the wrong one is a perfectly valid address that
+ * nobody owns — so the program is carried on the asset and read from there
+ * rather than defaulted anywhere.
+ */
+export function assetAta(
+  kind: TokenProgramKind,
+  mint: PublicKey,
+  owner: PublicKey
+): PublicKey {
+  return getAssociatedTokenAddressSync(
+    mint,
+    owner,
+    false,
+    programIdFor(kind),
+    ASSOCIATED_TOKEN_PROGRAM_ID
+  );
+}
+
 /**
  * A recipient must be a WALLET, not a token account.
  *

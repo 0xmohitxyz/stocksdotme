@@ -43,7 +43,7 @@ import { db } from "./db.js";
 import { environment } from "./env.js";
 import { connection, treasuryKeypair, usdcMint, explorerUrl } from "./solana.js";
 import { mintFor, stockById, type Stock } from "./stocks.js";
-import { stockAta, usdcAta, readMintSafety, assertDeliverable, tokenDeltaRaw } from "./token2022.js";
+import { assetAta, usdcAta, readMintSafety, assertDeliverable, tokenDeltaRaw } from "./token2022.js";
 import { fetchReferencePrices, assertPriceSane } from "./oracle.js";
 import { applySlippageFloor, formatUsdc, uiSharesFromRaw, USDC_DECIMALS } from "./money.js";
 import { effectiveMultiplier } from "./money.js";
@@ -90,6 +90,11 @@ export interface SellQuote {
 export async function quoteSell(stockId: number, amountRaw: bigint): Promise<SellQuote> {
   const stock = stockById(stockId);
   if (!stock) throw new SellRejected("UNKNOWN_STOCK", `No stock with id ${stockId}.`);
+  // Selling USDC for USDC is not a trade, and it would route through a price
+  // feed that has nothing to say about a dollar.
+  if (stock.isStablecoin) {
+    throw new SellRejected("NOT_SELLABLE", `${stock.symbol} is already a stablecoin.`);
+  }
   if (amountRaw <= 0n) throw new SellRejected("BAD_AMOUNT", "Enter an amount above zero.");
 
   const prices = await fetchReferencePrices([stock.mint]);
@@ -172,9 +177,9 @@ export async function prepareSale(opts: {
   const safety = await readMintSafety(conn, mint);
   assertDeliverable(safety, stock.symbol);
 
-  const sellerStock = stockAta(mint, seller);
+  const sellerStock = assetAta(stock.tokenProgram, mint, seller);
   const sellerUsdc = usdcAta(usdc, seller);
-  const treasuryStock = stockAta(mint, treasury.publicKey);
+  const treasuryStock = assetAta(stock.tokenProgram, mint, treasury.publicKey);
   const treasuryUsdc = usdcAta(usdc, treasury.publicKey);
 
   // Do they actually hold it? Asking now turns an on-chain failure into a

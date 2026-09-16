@@ -49,11 +49,11 @@ import bs58 from "bs58";
 import { db } from "./db.js";
 import { connection, treasuryKeypair, usdcMint, explorerUrl } from "./solana.js";
 import { transition, note, deferAttempt, backoffFor, MAX_ATTEMPTS } from "./transition.js";
-import { AssetHalted, assertDeliverable, assertDestinationUsable, readMintSafety, stockAta, tokenDeltaRaw, usdcAta } from "./token2022.js";
+import { AssetHalted, assertDeliverable, assertDestinationUsable, assetAta, programIdFor, readMintSafety, tokenDeltaRaw, usdcAta } from "./token2022.js";
 import { effectiveMultiplier, uiSharesFromRaw } from "./money.js";
 import { assertPriceSane, fetchReferencePrices, referenceFloorRaw, PriceCheckFailed } from "./oracle.js";
 import { stockById } from "./stocks.js";
-import { swapProvider, SwapUnavailable, type SwapQuote } from "./swap/index.js";
+import { providerFor, SwapUnavailable, type SwapQuote } from "./swap/index.js";
 import { assertWithinHourlySpend, bookMovement, BreakerTripped, isGloballyHalted } from "./guards.js";
 import { fenceNonce, leaseNonce, releaseNonce, NoNonceAvailable } from "./nonce.js";
 import { isTerminal, type FailureCode, type OrderState } from "./states.js";
@@ -154,14 +154,20 @@ export async function deliverOrder(orderId: string): Promise<DeliverOutcome> {
     await assertWithinHourlySpend(spendRaw);
 
     // ── PREFLIGHT ────────────────────────────────────────────────────
-    const safety = await readMintSafety(conn, mint);
-    assertDeliverable(safety, order.symbol);
+    // Only Token-2022 assets carry the extensions that can stop a delivery —
+    // pausable, freeze, transfer hooks. USDC is classic SPL and has none of
+    // them, and reading it as Token-2022 would simply fail.
+    if (stock.tokenProgram === "token-2022") {
+      const safety = await readMintSafety(conn, mint);
+      assertDeliverable(safety, order.symbol);
+    }
 
     // ── DESTINATION ──────────────────────────────────────────────────
-    // Derived here, and compared against what we stored at order creation. A
-    // disagreement means the registry or the derivation changed under us, and
-    // is never something to paper over.
-    const destAta = stockAta(mint, buyer);
+    // Derived under the ASSET'S OWN PROGRAM, and compared against what we
+    // stored at order creation. The two programs give different addresses for
+    // the same owner and mint, and the wrong one is a valid address nobody
+    // owns — so a disagreement is never papered over.
+    const destAta = assetAta(stock.tokenProgram, mint, buyer);
     if (destAta.toBase58() !== order.destAta) {
       return fail(
         orderId,
@@ -172,7 +178,9 @@ export async function deliverOrder(orderId: string): Promise<DeliverOutcome> {
     await assertDestinationUsable(conn, destAta, mint, buyer);
 
     // ── QUOTE ────────────────────────────────────────────────────────
-    const provider = swapProvider();
+    // A USDC purchase routes to the passthrough provider, which transfers
+    // rather than swapping — see lib/swap/passthrough.ts.
+    const provider = providerFor(mint);
     const quote = await provider.quote({
       inputMint: usdcMint(),
       outputMint: mint,
@@ -234,7 +242,7 @@ export async function deliverOrder(orderId: string): Promise<DeliverOutcome> {
         destAta,
         buyer,
         mint,
-        TOKEN_2022_PROGRAM_ID,
+        programIdFor(stock.tokenProgram),
         ASSOCIATED_TOKEN_PROGRAM_ID
       ),
       ...built.setup,
@@ -562,7 +570,14 @@ async function verifyAttempt(orderId: string, attemptId: string): Promise<Delive
   });
   await releaseNonce(orderId);
 
-  const safety = await readMintSafety(connection(), new PublicKey(order.mint)).catch(() => null);
+  // A stablecoin has no scaledUiAmount extension, so there is no multiplier to
+  // read and reading one as Token-2022 would fail. `verifyAttempt` is reached
+  // from several places, so the asset is looked up here rather than passed.
+  const asset = stockById(order.stockId);
+  const safety =
+    asset?.tokenProgram === "token-2022"
+      ? await readMintSafety(connection(), new PublicKey(order.mint)).catch(() => null)
+      : null;
   const multiplier = safety?.scaledUiAmount ? effectiveMultiplier(safety.scaledUiAmount) : 1;
   const shares = uiSharesFromRaw(delta, order.decimals, multiplier);
 
