@@ -19,6 +19,7 @@
  * purchase from another device. Demanding a login to read a page you already
  * hold the secret for protects nothing.
  */
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useWallet } from "./WalletContext";
 import { WalletInput } from "./WalletInput";
@@ -32,7 +33,33 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (PUBLIC.some((p) => p.test(pathname))) return <>{children}</>;
 
-  if (!ready) {
+  if (!ready) return <Booting />;
+  if (!authenticated) return <SignIn />;
+  return <>{children}</>;
+}
+
+/**
+ * Waiting for the sign-in SDK — with a way out.
+ *
+ * `ready` never flipping is a real failure mode and a silent one. It happens
+ * when a script chunk does not arrive: the SDK never initialises, nothing
+ * throws, no error boundary fires, and the app sits on a spinner indefinitely.
+ * We hit exactly that with a `ChunkLoadError` during development, and the only
+ * symptom was the word "Loading".
+ *
+ * So the spinner gives up. After ten seconds it stops pretending to be busy and
+ * says what is probably wrong, because "reload the page" is advice a person can
+ * act on and an endless spinner is not.
+ */
+function Booting() {
+  const [stalled, setStalled] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setStalled(true), 10_000);
+    return () => clearTimeout(t);
+  }, []);
+
+  if (!stalled) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
         <span className="pulse text-muted text-sm">Loading</span>
@@ -40,8 +67,23 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!authenticated) return <SignIn />;
-  return <>{children}</>;
+  return (
+    <div className="flex min-h-[60vh] flex-col justify-center gap-4">
+      <h1 className="text-bright text-xl font-semibold tracking-tight">
+        Sign-in is taking too long
+      </h1>
+      <p className="text-body text-sm leading-relaxed">
+        Part of the app has not arrived, usually a dropped connection. Loading again normally
+        fixes it.
+      </p>
+      <button
+        onClick={() => window.location.reload()}
+        className="bg-accent hover:bg-accent-deep rounded-2xl px-4 py-3 text-sm font-medium text-white transition"
+      >
+        Reload
+      </button>
+    </div>
+  );
 }
 
 /**
