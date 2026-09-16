@@ -11,8 +11,14 @@
  * The money is the design. Balances and prices are set as display type —
  * large, tabular, tight — and everything else stays quiet around them. That is
  * the one place boldness is spent.
+ *
+ * TWO THEMES, ONE SET OF NAMES. Every colour is a semantic token (surface,
+ * body, accent) rather than a literal (slate-900, gray-400), so light mode is a
+ * second set of values rather than a second set of classes. No component knows
+ * which theme it is in, which is what stops the two drifting apart.
  */
 @theme {
+  /* Dark is the default: the product is mostly used at night, on a phone. */
   --color-ink: #07080b;
   --color-surface: #101319;
   --color-raised: #171b24;
@@ -22,7 +28,6 @@
   --color-muted: #78849a;
   --color-bright: #f3f6fb;
 
-  /* Violet, from the payment app this sits alongside. One accent, no gradient. */
   --color-accent: #7c5cff;
   --color-accent-deep: #5b3fd6;
   --color-accent-dim: #2a2352;
@@ -35,8 +40,43 @@
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
 }
 
+/*
+ * Light mode.
+ *
+ * Not an inversion. A white-on-black palette flipped literally produces grey
+ * text on white that fails contrast and an accent that vibrates, so the
+ * relationships are re-picked: the page is a warm off-white rather than pure
+ * white, cards lift by being WHITER than the page instead of darker, and the
+ * accent darkens to hold its contrast against light.
+ */
+[data-theme="light"] {
+  --color-ink: #f6f7fa;
+  --color-surface: #ffffff;
+  --color-raised: #f0f2f7;
+  --color-line: #dfe3ec;
+
+  --color-body: #3d4657;
+  --color-muted: #6b7587;
+  --color-bright: #0d1220;
+
+  --color-accent: #5b3fd6;
+  --color-accent-deep: #472fb0;
+  --color-accent-dim: #e6e1ff;
+
+  --color-good: #12875a;
+  --color-warn: #9a6800;
+  --color-bad: #c42a48;
+}
+
 html {
   background: var(--color-ink);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html:not([data-theme="light"]) {
   color-scheme: dark;
 }
 
@@ -73,7 +113,13 @@ body {
   animation: shimmer 1.8s ease-in-out infinite;
 }
 
-/* Keyboard focus must stay visible; the accent is bright enough to carry it. */
+/* New timeline entries arrive rather than appearing. */
+@keyframes fadein {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Keyboard focus must stay visible in both themes. */
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;

@@ -19,6 +19,7 @@
  */
 import { useEffect, useState } from "react";
 import { TickerMark } from "./TickerMark";
+import { useTheme } from "./ThemeContext";
 
 interface StockRow {
   id: number;
@@ -59,10 +60,15 @@ export function Landing({ onLogin, canSignIn }: { onLogin: () => void; canSignIn
         <span className="text-bright text-2xl font-semibold tracking-tight">
           stocks<span className="text-accent">.me</span>
         </span>
-        <span className="text-muted flex items-center gap-2 text-sm">
-          {process.env.NEXT_PUBLIC_ENVIRONMENT === "mainnet" ? "mainnet" : "testnet"}
-          <span className="bg-good h-2 w-2 rounded-full" />
-        </span>
+        <div className="flex items-center gap-4">
+          {/* Signed-out visitors cannot reach the account menu, so the theme
+              control has to exist here too. */}
+          <ThemeToggle />
+          <span className="text-muted flex items-center gap-2 text-sm">
+            {process.env.NEXT_PUBLIC_ENVIRONMENT === "mainnet" ? "mainnet" : "testnet"}
+            <span className="bg-good h-2 w-2 rounded-full" />
+          </span>
+        </div>
       </header>
 
       <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-start lg:gap-8">
@@ -185,6 +191,45 @@ export function Landing({ onLogin, canSignIn }: { onLogin: () => void; canSignIn
         Apple, Tesla, NVIDIA or S&amp;P.
       </p>
     </div>
+  );
+}
+
+/**
+ * A two-way flip here rather than the three-way control in the account menu.
+ *
+ * A stranger on a landing page wants the lights changed, not a preferences
+ * panel. Choosing either side still pins it, so "auto" is never lost — it is
+ * just not offered at the moment it would be noise.
+ */
+function ThemeToggle() {
+  const { resolved, toggle } = useTheme();
+  return (
+    <button
+      onClick={toggle}
+      aria-label={resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      className="text-muted hover:text-bright transition"
+    >
+      {resolved === "dark" ? (
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
+          <circle cx="9" cy="9" r="3.6" stroke="currentColor" strokeWidth="1.5" />
+          <path
+            d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M14.3 3.7l-1.4 1.4M5.1 12.9l-1.4 1.4"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : (
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
+          <path
+            d="M15 11.2A6.5 6.5 0 0 1 6.8 3a6.5 6.5 0 1 0 8.2 8.2Z"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+    </button>
   );
 }
 

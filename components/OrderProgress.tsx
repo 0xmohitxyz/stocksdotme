@@ -1,34 +1,40 @@
 "use client";
 
 /**
- * The progress bar. The product's entire promise, rendered.
+ * The progress view. The product's whole promise, rendered.
  *
  * Everything behind this — a Base order, a CCTP burn, an attestation, a
  * `receive_message`, a Token-2022 account creation, a swap — is invisible on
- * purpose. The buyer is told which of five things is happening and whether
- * their money is safe, and nothing else.
+ * purpose. The buyer is told which of five things is happening, and whether
+ * their money is safe.
  *
- * Three rules it follows, each of which is a way this could mislead someone:
+ * WHY FIVE STEPS AND NOT A BAR. A bar gives one number and no idea what is
+ * being waited for. This shows the whole journey at once, so the step that is
+ * running is legible against the ones that are done and the ones still to come
+ * — which is what someone staring at a phone for thirty seconds actually wants
+ * to know.
  *
- *   - THE STEP NEVER GOES BACKWARDS. Internal states loop (quote → retry →
- *     quote) and a bar that slid back would read as failure. The step is the
- *     high-water mark; only the sentence underneath changes.
- *   - "CHARGED" IS ALWAYS ANSWERED. It is the only question anyone actually has
- *     when something stalls, so it is stated rather than implied by the absence
- *     of an error.
+ * Three rules it follows, each a way this could mislead:
+ *
+ *   - STEPS NEVER GO BACKWARDS. Internal states loop (quote → retry → quote)
+ *     and a step that slid back would read as failure. Completion is a
+ *     high-water mark.
+ *   - "CHARGED" IS ALWAYS ANSWERED. It is the only question anyone has when
+ *     something stalls, so it is stated rather than implied by the absence of
+ *     an error.
  *   - A STALLED STEP STILL SAYS SOMETHING TRUE. "Finishing up" while a
- *     transaction's fate is unknown is accurate; "failed" would not be, and
+ *     transaction's fate is unknown is accurate. "Failed" would not be, and
  *     "almost there!" would be filler.
  */
-import { useMemo } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOrderStream, type OrderEvent } from "./useOrderStream";
 
 const STEPS = [
-  "Order created",
-  "Pay",
-  "Payment confirmed",
-  "Buying your stock",
-  "In your wallet",
+  { n: 1, label: "Order created", idle: "Setting up your order." },
+  { n: 2, label: "Pay", idle: "Waiting for your payment." },
+  { n: 3, label: "Payment confirmed", idle: "Confirming on Base." },
+  { n: 4, label: "Buying your stock", idle: "Bridging and swapping." },
+  { n: 5, label: "In your wallet", idle: "Delivering." },
 ] as const;
 
 const TONE_TEXT: Record<OrderEvent["tone"], string> = {
@@ -37,14 +43,6 @@ const TONE_TEXT: Record<OrderEvent["tone"], string> = {
   good: "text-good",
   warn: "text-warn",
   bad: "text-bad",
-};
-
-const TONE_BAR: Record<OrderEvent["tone"], string> = {
-  pending: "bg-muted",
-  active: "bg-accent",
-  good: "bg-good",
-  warn: "bg-warn",
-  bad: "bg-bad",
 };
 
 export function OrderProgress({
@@ -56,57 +54,65 @@ export function OrderProgress({
   symbol: string;
   rail: string;
 }) {
-  const { events, latest, connected, polling } = useOrderStream(orderId);
+  const { snapshot, events, connected, polling } = useOrderStream(orderId);
 
-  // The high-water mark, so a retry inside step 4 does not animate backwards.
-  const step = useMemo(() => events.reduce((max, e) => Math.max(max, e.step), 1), [events]);
-  const pct = useMemo(() => events.reduce((max, e) => Math.max(max, e.progressPct), 0), [events]);
+  // High-water mark, so a retry inside step 4 does not animate backwards.
+  const [reached, setReached] = useState(1);
+  useEffect(() => {
+    if (snapshot) setReached((r) => Math.max(r, snapshot.step));
+  }, [snapshot]);
 
-  const tone = latest?.tone ?? "active";
-  const message = latest?.message ?? "Setting up your order.";
-  const terminal = latest?.terminal ?? false;
-  const charged = latest?.charged ?? false;
+  const tone = snapshot?.tone ?? "active";
+  const terminal = snapshot?.terminal ?? false;
+  const charged = snapshot?.charged ?? false;
   const failed = terminal && (tone === "bad" || tone === "warn");
+  const current = snapshot?.step ?? 1;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <div>
-        <div className="mb-3 flex items-baseline justify-between">
-          <h1 className="text-bright text-xl font-semibold tracking-tight">
-            {terminal && tone === "good" ? `${symbol} delivered` : `Buying ${symbol}`}
-          </h1>
-          <span className="text-muted tabular text-xs">
-            {STEPS[step - 1]} · {step}/5
-          </span>
-        </div>
-
-        <div className="bg-raised h-1.5 w-full overflow-hidden rounded-full">
-          <div
-            className={`h-full rounded-full transition-[width] duration-700 ease-out ${TONE_BAR[tone]} ${
-              !terminal ? "pulse" : ""
-            }`}
-            style={{ width: `${Math.max(pct, 3)}%` }}
-            role="progressbar"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label={`${STEPS[step - 1]}: ${message}`}
-          />
-        </div>
+        <h1 className="text-bright text-xl font-semibold tracking-tight">
+          {terminal && tone === "good" ? `${symbol} delivered` : `Buying ${symbol}`}
+        </h1>
+        <p className={`mt-1.5 text-sm leading-relaxed ${TONE_TEXT[tone]}`} aria-live="polite">
+          {snapshot?.message ?? "Setting up your order."}
+        </p>
       </div>
 
-      <p className={`text-lg leading-relaxed ${TONE_TEXT[tone]}`} aria-live="polite">
-        {message}
-      </p>
+      {/* The five steps. */}
+      <ol className="space-y-0">
+        {STEPS.map((step, i) => {
+          const done = terminal && tone === "good" ? true : step.n < reached;
+          const isCurrent = !done && step.n === current && !terminal;
+          const state: StepState = done
+            ? "done"
+            : isCurrent
+              ? failed
+                ? "stopped"
+                : "running"
+              : "waiting";
+
+          return (
+            <Step
+              key={step.n}
+              label={step.label}
+              detail={isCurrent ? (snapshot?.message ?? step.idle) : undefined}
+              state={state}
+              tone={tone}
+              last={i === STEPS.length - 1}
+            />
+          );
+        })}
+      </ol>
 
       {/*
-        The only question a stalled buyer actually has. Answered explicitly in
+        The only question a stalled buyer actually has, answered explicitly in
         both directions rather than left to be inferred.
       */}
       <div
-        className={`rounded-xl border px-4 py-3 text-sm ${
+        className={`rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
           charged
-            ? "border-[var(--color-accent-dim)] bg-[var(--color-accent-dim)]/15 text-body"
+            ? "border-accent/40 bg-accent-dim/25 text-body"
             : "border-line bg-surface text-muted"
         }`}
       >
@@ -124,51 +130,137 @@ export function OrderProgress({
         )}
       </div>
 
-      {failed && (
-        <div className="border-line bg-surface rounded-xl border p-4 text-sm">
-          <p className="text-muted">
-            {latest?.needsHuman
-              ? "We have stopped and flagged this for a person rather than guessing. Your funds are accounted for."
-              : "Nothing further will happen automatically on this order."}
-          </p>
-        </div>
+      {failed && snapshot?.needsHuman && (
+        <p className="border-line bg-surface text-muted rounded-2xl border p-4 text-sm leading-relaxed">
+          We have stopped and flagged this for a person rather than guessing. Your funds are
+          accounted for.
+        </p>
       )}
 
       <Timeline events={events} />
 
       {/*
         Honest about the transport. A polling fallback that pretends to be live
-        is how you end up debugging a "frozen" bar that is working fine.
+        is how you end up debugging a frozen bar that is working fine.
       */}
       <p className="text-muted text-xs">
-        {terminal
-          ? "Finished."
-          : connected
-            ? polling
-              ? "Updating every few seconds."
-              : "Live."
-            : "Reconnecting…"}
+        {terminal ? "Finished." : connected ? (polling ? "Updating every few seconds." : "Live.") : "Reconnecting."}
       </p>
     </div>
   );
 }
 
+type StepState = "done" | "running" | "waiting" | "stopped";
+
+function Step({
+  label,
+  detail,
+  state,
+  tone,
+  last,
+}: {
+  label: string;
+  detail?: string | undefined;
+  state: StepState;
+  tone: OrderEvent["tone"];
+  last: boolean;
+}) {
+  return (
+    <li className="flex gap-3">
+      {/* Marker and the line down to the next step. */}
+      <div className="flex flex-col items-center">
+        <span
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[0.7rem] transition ${
+            state === "done"
+              ? "border-good bg-good text-ink"
+              : state === "running"
+                ? "border-accent bg-accent text-white"
+                : state === "stopped"
+                  ? "border-bad bg-bad text-white"
+                  : "border-line text-muted"
+          }`}
+        >
+          {state === "done" ? <Check /> : state === "running" ? <Dot /> : ""}
+        </span>
+        {!last && (
+          <span
+            className={`w-px flex-1 ${state === "done" ? "bg-good/40" : "bg-line"}`}
+            aria-hidden
+          />
+        )}
+      </div>
+
+      <div className={`pb-5 ${last ? "pb-0" : ""}`}>
+        <div
+          className={`text-sm font-medium ${
+            state === "waiting" ? "text-muted" : "text-bright"
+          }`}
+        >
+          {label}
+        </div>
+        {detail && (
+          <p className={`mt-0.5 text-sm leading-snug ${TONE_TEXT[tone]}`}>{detail}</p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * What has happened, as it happens.
+ *
+ * Only events written FOR the buyer appear here. Internal notes — a hint from
+ * the browser, a relay call — fall back to the state's generic sentence on the
+ * server, and rendering those repeated "Scan the QR and pay" three times in a
+ * row while nothing had changed.
+ *
+ * New entries fade in; existing ones do not re-animate, so an arriving update
+ * draws the eye without the whole list flickering on every poll.
+ */
 function Timeline({ events }: { events: OrderEvent[] }) {
-  // Collapse consecutive events that say the same thing — a retry loop
-  // produces several and a wall of identical lines reads as thrashing.
-  const shown = events.filter((e, i) => i === 0 || e.message !== events[i - 1]!.message);
-  if (shown.length < 2) return null;
+  const seen = useRef<Set<number>>(new Set());
+
+  if (events.length === 0) return null;
 
   return (
-    <ol className="border-line space-y-3 border-t pt-6">
-      {shown.map((e) => (
-        <li key={e.seq} className="flex gap-3 text-sm">
-          <span className="text-muted tabular w-14 shrink-0 text-xs">
-            {new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-          </span>
-          <span className={TONE_TEXT[e.tone]}>{e.message}</span>
-        </li>
-      ))}
+    <ol className="border-line space-y-2.5 border-t pt-5">
+      {events.map((e) => {
+        const isNew = !seen.current.has(e.seq);
+        seen.current.add(e.seq);
+        return (
+          <li
+            key={e.seq}
+            className={`flex gap-3 text-sm ${isNew ? "animate-[fadein_.45s_ease-out]" : ""}`}
+          >
+            <span className="text-muted tabular w-16 shrink-0 text-xs">
+              {new Date(e.at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })}
+            </span>
+            <span className={TONE_TEXT[e.tone]}>{e.message}</span>
+          </li>
+        );
+      })}
     </ol>
   );
+}
+
+function Check() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
+      <path
+        d="M2.5 6.2 4.8 8.5 9.5 3.8"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function Dot() {
+  return <span className="pulse h-2 w-2 rounded-full bg-current" aria-hidden />;
 }

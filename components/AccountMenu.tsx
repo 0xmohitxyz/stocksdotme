@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useWallet } from "./WalletContext";
+import { useTheme, type ThemeChoice } from "./ThemeContext";
 
 export function AccountMenu() {
   return <Menu />;
@@ -97,6 +98,8 @@ function Menu() {
             </button>
           )}
 
+          <ThemePicker />
+
           <button
             onClick={logout}
             className="text-muted hover:text-bad w-full rounded-xl py-2 text-left text-sm transition"
@@ -105,6 +108,45 @@ function Menu() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Light, dark, or follow the device.
+ *
+ * Three options rather than a switch, because "auto" is the honest default — a
+ * phone that goes dark at sunset should take the app with it — and a two-way
+ * toggle cannot express it. Segmented rather than a dropdown: three short words
+ * fit, and the current choice is visible without opening anything.
+ */
+function ThemePicker() {
+  const { choice, setChoice } = useTheme();
+  const options: { value: ThemeChoice; label: string }[] = [
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" },
+    { value: "system", label: "Auto" },
+  ];
+
+  return (
+    <div>
+      <div className="text-muted mb-1.5 text-xs">Appearance</div>
+      <div className="border-line bg-raised flex gap-1 rounded-xl border p-1">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            onClick={() => setChoice(o.value)}
+            aria-pressed={choice === o.value}
+            className={`flex-1 rounded-lg py-1.5 text-xs transition ${
+              choice === o.value
+                ? "bg-accent font-medium text-white"
+                : "text-muted hover:text-bright"
+            }`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

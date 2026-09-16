@@ -19,6 +19,7 @@
     "fund:reserve": "tsx scripts/fund-reserve.ts",
     "inspect": "tsx scripts/inspect-order.ts",
     "decode": "tsx scripts/decode-error.ts",
+    "diagnose": "tsx scripts/diagnose-order.ts",
     "verify:delivery": "tsx scripts/verify-delivery.ts",
     "check:deployer": "tsx scripts/check-deployer.ts",
     "find:deployment": "tsx scripts/find-deployment.ts",

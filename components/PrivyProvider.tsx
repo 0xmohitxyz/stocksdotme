@@ -29,11 +29,16 @@
  * app down three days before a deadline.
  */
 import { PrivyProvider as Privy } from "@privy-io/react-auth";
+import { useTheme } from "./ThemeContext";
 
 export const PRIVY_APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? "";
 export const privyEnabled = PRIVY_APP_ID.length > 0;
 
 export function PrivyProvider({ children }: { children: React.ReactNode }) {
+  // Safe above the early return: ThemeProvider sits outside this in the layout,
+  // so the hook always has a provider whether or not Privy is configured.
+  const { resolved } = useTheme();
+
   if (!privyEnabled) return <>{children}</>;
 
   return (
@@ -58,8 +63,11 @@ export function PrivyProvider({ children }: { children: React.ReactNode }) {
         },
 
         appearance: {
-          theme: "dark",
-          accentColor: "#5b8cff",
+          // Follows the app rather than being pinned. Privy renders its login
+          // in a modal over our page, and a light modal over a dark app at the
+          // moment someone is handing over an email reads as a different site.
+          theme: resolved,
+          accentColor: resolved === "light" ? "#5b3fd6" : "#7c5cff",
           walletChainType: "ethereum-and-solana",
         },
       }}

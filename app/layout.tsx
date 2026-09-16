@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { ThemeProvider, THEME_BOOTSTRAP } from "@/components/ThemeContext";
 import { PrivyProvider } from "@/components/PrivyProvider";
 import { WalletProvider } from "@/components/WalletContext";
 import { AuthGate } from "@/components/AuthGate";
@@ -12,9 +13,13 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#07080b",
   width: "device-width",
   initialScale: 1,
+  // Both, so the browser chrome matches whichever theme is in force.
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#07080b" },
+    { media: "(prefers-color-scheme: light)", color: "#f6f7fa" },
+  ],
 };
 
 /**
@@ -26,14 +31,26 @@ export const viewport: Viewport = {
  */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/*
+          Sets the theme before the first paint. Deferring this means the
+          browser paints the default first, and a white flash on a phone in a
+          dark room is the most noticeable bug a theme system can have.
+          `suppressHydrationWarning` above is because this script legitimately
+          changes an attribute the server could not have known.
+        */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
+      </head>
       <body className="min-h-dvh antialiased">
-        <PrivyProvider>
-          <WalletProvider>
-            <AuthGate>{children}</AuthGate>
-            <BottomNav />
-          </WalletProvider>
-        </PrivyProvider>
+        <ThemeProvider>
+          <PrivyProvider>
+            <WalletProvider>
+              <AuthGate>{children}</AuthGate>
+              <BottomNav />
+            </WalletProvider>
+          </PrivyProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

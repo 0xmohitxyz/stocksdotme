@@ -7,11 +7,17 @@
  * reconnect, so the client provably cannot skip a state. But a progress bar
  * that dies on conference wifi is worse than one that was never live, and SSE
  * through a hotel proxy is not a safe bet — so after two consecutive stream
- * errors this gives up on SSE permanently and polls instead.
+ * errors this gives up on SSE permanently and polls instead. Both paths share
+ * one `seq` cursor and one frame format, so switching cannot duplicate or drop
+ * an event.
  *
- * Both paths converge on the same `seq` cursor, so switching between them
- * cannot duplicate or drop an event. The twenty lines that implement the
- * fallback are the difference between a working demo and a dead one.
+ * TWO THINGS SEPARATED THAT USED TO BE MIXED. The current state and the history
+ * are different questions, and conflating them produced a visibly wrong
+ * timeline: the catch-up fetch was pushed into the event list as a synthetic
+ * entry carrying `updatedAt`, so it sorted to the top with the newest timestamp
+ * while describing the oldest thing on screen. Now `snapshot` answers "where is
+ * this order" and `events` answers "what has happened", and neither pretends to
+ * be the other.
  */
 import { useEffect, useRef, useState } from "react";
 
@@ -23,31 +29,47 @@ export interface OrderEvent {
   progressPct: number;
   tone: "pending" | "active" | "good" | "warn" | "bad";
   message: string;
+  /** Written for the buyer, rather than the state's generic sentence. */
+  milestone: boolean;
   charged: boolean;
   terminal: boolean;
   needsHuman: boolean;
   at: string;
 }
 
+export interface Snapshot {
+  state: string;
+  step: number;
+  progressPct: number;
+  tone: OrderEvent["tone"];
+  message: string;
+  charged: boolean;
+  terminal: boolean;
+  needsHuman: boolean;
+}
+
 export interface StreamState {
+  /** Where the order is now. Available on first paint. */
+  snapshot: Snapshot | null;
+  /** What has happened, oldest first. Only buyer-facing milestones. */
   events: OrderEvent[];
-  latest: OrderEvent | null;
   connected: boolean;
-  /** True once we have fallen back to polling. Surfaced for the operator. */
+  /** True once we have fallen back to polling. Surfaced, not hidden. */
   polling: boolean;
 }
 
 const POLL_MS = 3_000;
 const MAX_SSE_ERRORS = 2;
 
-export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamState {
-  const [events, setEvents] = useState<OrderEvent[]>(initial ?? []);
+export function useOrderStream(orderId: string): StreamState {
+  const [events, setEvents] = useState<OrderEvent[]>([]);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [polling, setPolling] = useState(false);
 
-  // Refs, not state: the cursor is read inside long-lived callbacks and a
-  // stale closure here would replay the whole stream on every reconnect.
-  const cursor = useRef(initial?.at(-1)?.seq ?? 0);
+  // Refs, not state: read inside long-lived callbacks, where a stale closure
+  // would replay the whole stream on every reconnect.
+  const cursor = useRef(0);
   const done = useRef(false);
 
   useEffect(() => {
@@ -61,8 +83,28 @@ export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamS
       if (cancelled || incoming.length === 0) return;
       const fresh = incoming.filter((e) => e.seq > cursor.current);
       if (fresh.length === 0) return;
-      cursor.current = fresh[fresh.length - 1]!.seq;
-      setEvents((prev) => [...prev, ...fresh]);
+      cursor.current = Math.max(...fresh.map((e) => e.seq));
+
+      // The newest event is also the current state, so the headline follows the
+      // stream without a second request.
+      const last = fresh[fresh.length - 1]!;
+      setSnapshot({
+        state: last.state,
+        step: last.step,
+        progressPct: last.progressPct,
+        tone: last.tone,
+        message: last.message,
+        charged: last.charged,
+        terminal: last.terminal,
+        needsHuman: last.needsHuman,
+      });
+
+      // `seq` is gap-free per order, so sorting by it is exact — unlike
+      // timestamps, which can tie at the same second.
+      setEvents((prev) =>
+        [...prev, ...fresh.filter((e) => e.milestone)].sort((a, b) => a.seq - b.seq)
+      );
+
       if (fresh.some((e) => e.terminal)) {
         done.current = true;
         source?.close();
@@ -77,14 +119,11 @@ export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamS
       const poll = async () => {
         if (cancelled || done.current) return;
         try {
-          // The same endpoint. Reading it as text and parsing the SSE frames
-          // means there is one server-side format to keep correct, not two.
           const res = await fetch(`/api/orders/${orderId}/events?from=${cursor.current}&once=1`, {
             headers: { Accept: "text/event-stream" },
             signal: AbortSignal.timeout(8_000),
           });
-          const text = await res.text();
-          absorb(parseSseFrames(text));
+          absorb(parseSseFrames(await res.text()));
           setConnected(true);
         } catch {
           setConnected(false);
@@ -123,8 +162,8 @@ export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamS
         errors++;
         source?.close();
         if (errors >= MAX_SSE_ERRORS) {
-          // Stop trying. Somewhere between here and the server, something does
-          // not do streaming, and retrying forever just leaves the bar frozen.
+          // Stop trying. Something between here and the server does not do
+          // streaming, and retrying forever just leaves the bar frozen.
           startPolling();
         } else {
           timer = setTimeout(startSse, 1_500);
@@ -132,32 +171,24 @@ export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamS
       });
     };
 
-    // One catch-up fetch before subscribing, so a page opened late shows the
-    // real state immediately instead of an empty bar until the next event.
+    // One catch-up read before subscribing, so a page opened late shows the
+    // real state immediately instead of an empty bar. This sets the SNAPSHOT
+    // only — it is not history, and treating it as history is what put the
+    // timeline out of order.
     void (async () => {
       try {
         const res = await fetch(`/api/orders/${orderId}`, { cache: "no-store" });
         if (res.ok && !cancelled) {
-          const o = (await res.json()) as {
-            state: string;
-            step: number;
-            progressPct: number;
-            tone: OrderEvent["tone"];
-            message: string;
-            charged: boolean;
-            terminal: boolean;
-            needsHuman: boolean;
-            updatedAt: string;
-          };
-          if (cursor.current === 0) {
-            setEvents([{ seq: 0, kind: "snapshot", at: o.updatedAt, ...o }]);
-            if (o.terminal) done.current = true;
-          }
+          const o = (await res.json()) as Snapshot;
+          setSnapshot(o);
+          if (o.terminal) done.current = true;
         }
       } catch {
         /* the stream will fill this in */
       }
-      if (!done.current) startSse();
+      // Subscribe from zero regardless, so the timeline is complete even for
+      // an order that finished before the page was opened.
+      startSse();
     })();
 
     return () => {
@@ -167,7 +198,7 @@ export function useOrderStream(orderId: string, initial?: OrderEvent[]): StreamS
     };
   }, [orderId]);
 
-  return { events, latest: events.at(-1) ?? null, connected, polling };
+  return { snapshot, events, connected, polling };
 }
 
 /** Pull `data:` payloads out of a chunk of SSE text. */

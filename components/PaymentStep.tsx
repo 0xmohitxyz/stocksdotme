@@ -34,6 +34,8 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { ensureRelayIdentity } from "./relay";
+import { useTheme } from "./ThemeContext";
+import { checkoutTheme } from "./checkoutTheme";
 
 // The widget touches `window` and `localStorage` at module scope, so it cannot
 // be server-rendered.
@@ -71,6 +73,7 @@ export function PaymentStep({
   usdAmount: string;
   rail: string;
 }) {
+  const { resolved } = useTheme();
   const [relayReady, setRelayReady] = useState<boolean | null>(null);
   const [widgetError, setWidgetError] = useState<string | null>(null);
 
@@ -123,6 +126,7 @@ export function PaymentStep({
         <Checkout
           orderId={p2pOrderId}
           mode="inline"
+          theme={checkoutTheme(resolved)}
           currency={currency}
           chainId={chainId}
           {...(diamondAddress ? { diamondAddress: diamondAddress as `0x${string}` } : {})}

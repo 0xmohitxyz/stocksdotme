@@ -100,6 +100,11 @@ export async function GET(
             progressPct: p.progressPct,
             tone: p.tone,
             message: e.publicMessage ?? p.message,
+            // Whether this event was WRITTEN for the buyer, as opposed to
+            // falling back to the state's generic sentence. Without the
+            // distinction the timeline repeated "Scan the QR and pay" for
+            // every internal note that happened to occur in that state.
+            milestone: e.publicMessage !== null,
             charged: p.charged,
             terminal: p.terminal,
             needsHuman: p.needsHuman,
