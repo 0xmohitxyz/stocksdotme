@@ -21,6 +21,7 @@
     "decode": "tsx scripts/decode-error.ts",
     "diagnose": "tsx scripts/diagnose-order.ts",
     "limit:raise": "tsx scripts/set-daily-limit.ts",
+    "placer:add": "tsx scripts/add-placer.ts",
     "verify:delivery": "tsx scripts/verify-delivery.ts",
     "check:deployer": "tsx scripts/check-deployer.ts",
     "find:deployment": "tsx scripts/find-deployment.ts",
