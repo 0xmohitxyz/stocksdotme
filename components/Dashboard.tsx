@@ -209,7 +209,7 @@ export function Dashboard() {
 function Actions() {
   const items = [
     { href: "/buy", label: "Buy", hint: "with UPI" },
-    { href: "/portfolio", label: "Portfolio", hint: "what you own" },
+    { href: "/sell", label: "Sell", hint: "for USDC" },
     { href: "/orders", label: "Orders", hint: "your history" },
     { href: "/support", label: "Help", hint: "how it works" },
   ];

@@ -183,6 +183,54 @@ model DeliveryAttempt {
   @@index([status])
 }
 
+/// A sale: stock out, USDC in. The reverse of an Order, and much simpler.
+///
+/// Kept separate from Order rather than adding a direction flag, because a buy
+/// and a sell barely share a lifecycle. A buy is a five-leg pipeline across two
+/// chains with fiat settlement in the middle; a sale is one Solana transaction
+/// the seller signs. Forcing both through one state machine would mean a dozen
+/// states that never apply to half the rows.
+///
+/// What they DO share is the safety rule: the payout is confirmed by a ledger
+/// delta, never by the transaction succeeding.
+model SellOrder {
+  id     String @id
+  /// QUOTED | SIGNED | SUBMITTED | SETTLED | FAILED | EXPIRED
+  state  String
+  environment String
+
+  /// The seller's wallet — they sign, we pay the fee.
+  seller String
+
+  stockId  Int
+  symbol   String
+  mint     String
+  decimals Int
+
+  /// Stock being sold, raw base units.
+  amountRaw BigInt
+  /// The floor, in micro-USDC. Enforced on-chain by the swap.
+  minUsdcRaw BigInt
+  /// What the ledger says they actually received.
+  receivedUsdcRaw BigInt @default(0)
+
+  /// Written before broadcast, same rule as a delivery.
+  signature String? @unique
+  /// The exact bytes we built, so a signed transaction can be checked against
+  /// what was quoted rather than trusted.
+  txBase64  String?
+
+  failureCode   String?
+  failureDetail String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  settledAt DateTime?
+
+  @@index([seller, createdAt])
+  @@index([state])
+}
+
 /// The durable nonce pool.
 ///
 /// Durable nonces buy two things a recent blockhash cannot: the signature is

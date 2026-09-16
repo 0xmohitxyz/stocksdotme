@@ -174,6 +174,23 @@ export function PortfolioView() {
         ))}
       </section>
 
+      {data && data.holdings.length > 0 && (
+        <div className="flex gap-2">
+          <a
+            href="/buy"
+            className="bg-accent hover:bg-accent-deep flex-1 rounded-2xl px-4 py-3 text-center text-sm font-medium text-white transition"
+          >
+            Buy more
+          </a>
+          <a
+            href="/sell"
+            className="border-line bg-surface text-body hover:border-accent flex-1 rounded-2xl border px-4 py-3 text-center text-sm font-medium transition"
+          >
+            Sell
+          </a>
+        </div>
+      )}
+
       {data && data.holdings.some((h) => h.frozen) && (
         <p className="border-warn/40 bg-warn/10 text-warn rounded-xl border px-4 py-3 text-xs leading-relaxed">
           A holding is frozen. These tokens carry an issuer freeze authority, so the issuer can
