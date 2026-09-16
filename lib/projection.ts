@@ -184,6 +184,24 @@ const VIEW: Record<OrderState, Row> = {
   },
 };
 
+/**
+ * Is this over, as far as the BUYER is concerned?
+ *
+ * Not the same question as `isTerminal`, which asks whether the WORKER is still
+ * driving the order. The two came apart when `FIAT_EXPIRED` stopped being
+ * terminal: we keep checking expired orders on a slow rota, because expiry is
+ * our timer and a buyer who pays late still pays. But the worker quietly
+ * watching is not something the buyer is waiting on, and treating it as
+ * "active" listed abandoned orders under "In progress" — which is both wrong
+ * and slightly alarming, since it implies their money is somewhere.
+ *
+ * So the buyer's view is the operator's view plus the states where nothing
+ * will happen without the buyer doing something first.
+ */
+function isFinishedForBuyer(state: OrderState): boolean {
+  return isTerminal(state) || state === "FIAT_EXPIRED";
+}
+
 export function project(state: OrderState): Projection {
   const row = VIEW[state];
   return {
@@ -191,8 +209,8 @@ export function project(state: OrderState): Projection {
     progressPct: row.pct,
     message: row.message,
     tone: row.tone,
-    active: !isTerminal(state),
-    terminal: isTerminal(state),
+    active: !isFinishedForBuyer(state),
+    terminal: isFinishedForBuyer(state),
     charged: moneyIsGood(state),
     cancellable: !moneyIsGood(state) && !isTerminal(state),
     needsHuman: row.needsHuman ?? false,

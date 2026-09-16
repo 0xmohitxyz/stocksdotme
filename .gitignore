@@ -52,4 +52,6 @@ coverage/
 
 # screenshots from browser verification
 *.png
+# except the per-page captures kept for design work
+!screens/*.png
 .playwright-mcp/

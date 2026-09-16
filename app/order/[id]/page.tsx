@@ -89,7 +89,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
 
       {view.links.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-muted text-xs tracking-wider uppercase">Check it yourself</h2>
+          <h2 className="text-bright text-sm font-medium">Check it yourself</h2>
           {view.links.map((l) => (
             <a
               key={l.url}
