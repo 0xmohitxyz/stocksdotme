@@ -165,8 +165,11 @@ async function main(): Promise<void> {
   }
 
   // ── Leg 4: delivery (swap + send the stock) ─────────────────────────
+  // Stablecoins are real on devnet too, so there is no mock to look for and
+  // counting them here reported 4/5 for a complete setup.
+  const mockable = STOCKS.filter((s) => !s.isStablecoin);
   let mocks = 0;
-  for (const s of STOCKS) {
+  for (const s of mockable) {
     const m = optionalEnv(`MOCK_MINT_${s.symbol.toUpperCase()}`);
     if (!m) continue;
     try {
@@ -176,7 +179,12 @@ async function main(): Promise<void> {
       /* counted as not ready */
     }
   }
-  add("4 delivery", "mock xStocks", mocks === STOCKS.length ? "ok" : "missing", `${mocks}/${STOCKS.length} on devnet`);
+  add(
+    "4 delivery",
+    "mock xStocks",
+    mocks === mockable.length ? "ok" : "missing",
+    `${mocks}/${mockable.length} on devnet`
+  );
 
   const root = process.cwd();
   const has = (p: string) => existsSync(resolve(root, p));
