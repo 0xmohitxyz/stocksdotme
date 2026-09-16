@@ -183,6 +183,26 @@ model DeliveryAttempt {
   @@index([status])
 }
 
+/// Observed prices, so a chart can be drawn from data we actually saw.
+///
+/// We hold no price history and no feed we use gives a series, so the choice
+/// was between a fabricated sparkline and none. Recording what we observe is
+/// the third option: sparse at first, real from the first point, and it fills
+/// in on its own while the app runs.
+///
+/// Written opportunistically by the endpoints that already fetch prices, so it
+/// costs no extra calls. Thinned by age rather than kept forever — nothing here
+/// is authoritative and none of it is worth a migration later.
+model PriceSnapshot {
+  id       Int      @id @default(autoincrement())
+  stockId  Int
+  /// Reference price of the underlying share, USD.
+  priceUsd Float
+  at       DateTime @default(now())
+
+  @@index([stockId, at])
+}
+
 /// A sale: stock out, USDC in. The reverse of an Order, and much simpler.
 ///
 /// Kept separate from Order rather than adding a direction flag, because a buy

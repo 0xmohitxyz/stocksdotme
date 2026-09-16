@@ -50,6 +50,14 @@ export interface ReferencePrice {
   gapBps: number;
   /** On-chain liquidity Jupiter sees for the pair, in USD. */
   liquidityUsd: number;
+  /**
+   * Move over the last 24 hours, as a percentage.
+   *
+   * Reported by the price feed rather than computed here — we hold no price
+   * history, and inventing this number would put a fabricated figure next to
+   * real ones, which is the worst place for it.
+   */
+  change24hPct: number | null;
   /** When the reference price was last updated. */
   updatedAt: Date;
 }
@@ -58,6 +66,7 @@ interface PriceV3Entry {
   usdPrice?: number;
   liquidity?: number;
   decimals?: number;
+  priceChange24h?: number;
   stockData?: { price?: number; updatedAt?: string };
 }
 
@@ -90,6 +99,7 @@ export async function fetchReferencePrices(
       dexUsd,
       gapBps: ((dexUsd - referenceUsd) / referenceUsd) * 10_000,
       liquidityUsd: entry.liquidity ?? 0,
+      change24hPct: typeof entry.priceChange24h === "number" ? entry.priceChange24h : null,
       updatedAt: new Date(updatedAtRaw),
     });
   }

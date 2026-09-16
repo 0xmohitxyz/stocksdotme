@@ -4,7 +4,6 @@ import { ThemeProvider, THEME_BOOTSTRAP } from "@/components/ThemeContext";
 import { PrivyProvider } from "@/components/PrivyProvider";
 import { WalletProvider } from "@/components/WalletContext";
 import { AuthGate } from "@/components/AuthGate";
-import { BottomNav } from "@/components/BottomNav";
 
 export const metadata: Metadata = {
   title: "stocks.me",
@@ -47,7 +46,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <PrivyProvider>
             <WalletProvider>
               <AuthGate>{children}</AuthGate>
-              <BottomNav />
             </WalletProvider>
           </PrivyProvider>
         </ThemeProvider>

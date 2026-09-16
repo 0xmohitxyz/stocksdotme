@@ -17,7 +17,20 @@ const CACHE_MS = 8_000;
 const cache = new Map<string, { at: number; body: unknown }>();
 
 export async function GET(req: Request): Promise<NextResponse> {
-  const wallet = new URL(req.url).searchParams.get("wallet")?.trim();
+  const params = new URL(req.url).searchParams;
+  const wallet = params.get("wallet")?.trim();
+
+  // Chart range. Clamped to what we could plausibly hold: the retention window
+  // in lib/priceHistory.ts is a week, so a longer range returns what exists
+  // rather than pretending to reach further back.
+  const RANGES: Record<string, number> = {
+    "1D": 24 * 60 * 60 * 1000,
+    "1W": 7 * 24 * 60 * 60 * 1000,
+    "1M": 30 * 24 * 60 * 60 * 1000,
+    "1Y": 365 * 24 * 60 * 60 * 1000,
+    ALL: 10 * 365 * 24 * 60 * 60 * 1000,
+  };
+  const windowMs = RANGES[params.get("range") ?? "1D"] ?? RANGES["1D"]!;
   if (!wallet) {
     return NextResponse.json({ error: "Which wallet?" }, { status: 400 });
   }
@@ -32,14 +45,14 @@ export async function GET(req: Request): Promise<NextResponse> {
   // The page polls, and each read is several RPC calls plus a price lookup
   // against a rate-limited tier. Eight seconds is short enough that a delivery
   // appears while the buyer is still looking at the screen.
-  const key = owner.toBase58();
+  const key = owner.toBase58() + ":" + windowMs;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) {
     return NextResponse.json(hit.body, { headers: { "x-cache": "hit" } });
   }
 
   try {
-    const portfolio = await readPortfolio(key);
+    const portfolio = await readPortfolio(owner.toBase58(), windowMs);
     cache.set(key, { at: Date.now(), body: portfolio });
     return NextResponse.json(portfolio, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {

@@ -1,28 +1,37 @@
 /**
- * The order page. One progress bar, and the payment step when it is due.
+ * The order page.
  *
  * Server-renders the order so the page is correct on first paint — someone
  * reopening this link an hour later should see the outcome, not a spinner
  * waiting for a stream to connect. The live updates layer on top.
+ *
+ * Public by design: the id is thirty-two bytes of randomness, and this link is
+ * how someone checks a purchase from another device or shows a friend.
+ * Everything rendered comes from `toPublicOrder`, which is an allow-list.
  */
 import { notFound } from "next/navigation";
+import { PublicKey } from "@solana/web3.js";
 import { db } from "@/lib/db";
 import { toPublicOrder } from "@/lib/projection";
-import { baseExplorerUrl, explorerUrl } from "@/lib/solana";
+import { baseExplorerUrl, connection, explorerUrl } from "@/lib/solana";
 import { CURRENCIES, type CurrencyCode } from "@/lib/orders";
-import { optionalEnv } from "@/lib/env";
-import { baseAccount } from "@/lib/base";
+import { readMintSafety } from "@/lib/token2022";
+import { effectiveMultiplier, uiSharesFromRaw } from "@/lib/money";
+import { stockById } from "@/lib/stocks";
 import { OrderProgress } from "@/components/OrderProgress";
 import { PaymentStep } from "@/components/PaymentStep";
+import { optionalEnv } from "@/lib/env";
+import { baseAccount } from "@/lib/base";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 /**
  * The address our hot wallet places orders from.
  *
  * Derived from the key rather than configured, so it cannot drift from whoever
  * actually signed. Public information — it is the contract's deployer and
- * appears on every order on Basescan — but it is derived server-side and passed
- * down explicitly rather than exposed through the order API, because the public
- * projection is an allow-list and this is not the buyer's business.
+ * appears on every order on Basescan.
  */
 function placerFromKey(): string | null {
   try {
@@ -32,33 +41,54 @@ function placerFromKey(): string | null {
   }
 }
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
   const order = await db.order.findUnique({ where: { id } });
   if (!order) notFound();
 
-  const view = toPublicOrder(order, {
-    base: (h) => baseExplorerUrl(h),
-    solana: (s) => explorerUrl(s),
-  });
+  // The multiplier is display-only, and only needed when something arrived.
+  let multiplier = 1;
+  if (order.deliveredRaw > 0n && stockById(order.stockId)?.tokenProgram === "token-2022") {
+    try {
+      const safety = await readMintSafety(connection(), new PublicKey(order.mint));
+      if (safety.scaledUiAmount) multiplier = effectiveMultiplier(safety.scaledUiAmount);
+    } catch {
+      // A missing multiplier makes the share count slightly stale, never wrong
+      // by an order of magnitude, and must not fail the page.
+    }
+  }
+
+  const view = toPublicOrder(
+    order,
+    { base: (h) => baseExplorerUrl(h), solana: (s) => explorerUrl(s) },
+    multiplier
+  );
   const rail = CURRENCIES[order.currency as CurrencyCode]?.rail ?? "UPI";
 
   return (
-    <div className="space-y-10">
-      <OrderProgress orderId={id} symbol={order.symbol} rail={rail} />
+    <div className="space-y-6">
+      <OrderProgress
+        orderId={id}
+        symbol={order.symbol}
+        rail={rail}
+        usdcAmount={view.usdcAmount}
+        destination={order.solanaAddress}
+        delivered={
+          order.deliveredRaw > 0n
+            ? uiSharesFromRaw(order.deliveredRaw, order.decimals, multiplier).toFixed(6)
+            : null
+        }
+        refunded={view.refundedUsdc}
+        links={view.links}
+      />
 
       {/* Only while payment is actually owed. */}
       {!view.charged && !view.terminal && (
         <PaymentStep
           orderId={id}
           p2pOrderId={order.p2pOrderId}
-          // The address the Diamond knows this order by — our placer, not the
-          // buyer. See the note in PaymentStep.
-          placerAddress={optionalEnv("PLACER_ADDRESS") ?? placerFromKey()}
+          placerAddress={order.placerAddress ?? optionalEnv("PLACER_ADDRESS") ?? placerFromKey()}
           diamondAddress={optionalEnv("DIAMOND_ADDRESS") ?? null}
           usdcAddress={optionalEnv("USDC_ADDRESS") ?? null}
           chainId={Number(optionalEnv("CHAIN_ID", "84532"))}
@@ -72,38 +102,6 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         />
       )}
 
-      <section className="border-line space-y-3 border-t pt-6 text-sm">
-        <Row label="Order" value={`$${view.usdcAmount} of ${order.symbol}`} />
-        <Row label="Going to" value={truncate(order.solanaAddress)} mono />
-        {view.deliveredShares !== null && (
-          <Row
-            label="Delivered"
-            value={`${view.deliveredShares.toFixed(6)} ${order.symbol}`}
-            highlight
-          />
-        )}
-        {view.refundedUsdc && (
-          <Row label="Refunded" value={`$${view.refundedUsdc} USDC`} highlight />
-        )}
-      </section>
-
-      {view.links.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-bright text-sm font-medium">Check it yourself</h2>
-          {view.links.map((l) => (
-            <a
-              key={l.url}
-              href={l.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-accent block text-sm hover:underline"
-            >
-              {l.label} ↗
-            </a>
-          ))}
-        </section>
-      )}
-
       {view.needsHuman && (
         <p className="border-warn/40 bg-warn/10 text-warn rounded-xl border px-4 py-3 text-sm">
           This order is being looked at by a person. Quote order{" "}
@@ -113,30 +111,3 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     </div>
   );
 }
-
-function Row({
-  label,
-  value,
-  mono,
-  highlight,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  highlight?: boolean;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <span className="text-muted shrink-0">{label}</span>
-      <span
-        className={`tabular truncate text-right ${mono ? "font-mono text-xs" : ""} ${
-          highlight ? "text-good" : "text-bright"
-        }`}
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
-
-const truncate = (s: string) => (s.length > 20 ? `${s.slice(0, 8)}…${s.slice(-8)}` : s);

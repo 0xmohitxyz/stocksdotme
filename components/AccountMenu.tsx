@@ -49,7 +49,15 @@ function Menu() {
 
   if (!ready || !authenticated) return <EnvBadge />;
 
-  const initial = (identity ?? "?").trim().charAt(0).toUpperCase();
+  /*
+   * An initial when we know who this is, a gear when we do not.
+   *
+   * A round button reading "?" looks like an error or an unanswered question,
+   * not a control. The fallback sign-in has no email or phone to take a letter
+   * from, so the button had no identity to show -- and a settings glyph is what
+   * it actually opens.
+   */
+  const initial = identity?.trim()?.charAt(0)?.toUpperCase() ?? null;
 
   async function copy() {
     if (!solanaAddress) return;
@@ -71,7 +79,7 @@ function Menu() {
         aria-haspopup="menu"
         className="bg-raised border-line text-bright flex h-9 w-9 items-center justify-center rounded-full border text-sm font-medium"
       >
-        {initial}
+        {initial ?? <Gear />}
       </button>
 
       {open && (
@@ -148,5 +156,20 @@ function ThemePicker() {
         ))}
       </div>
     </div>
+  );
+}
+
+
+function Gear() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <circle cx="9" cy="9" r="2.4" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M9 1.8v1.6M9 14.6v1.6M16.2 9h-1.6M3.4 9H1.8M14.1 3.9l-1.1 1.1M5 13l-1.1 1.1M14.1 14.1 13 13M5 5 3.9 3.9"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }

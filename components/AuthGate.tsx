@@ -27,7 +27,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useWallet } from "./WalletContext";
-import { PhoneShell } from "./PhoneShell";
+import { AppShell } from "./AppShell";
 import { Landing } from "./Landing";
 
 /** Paths that work without an account. */
@@ -37,11 +37,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
   const { ready, authenticated, canSignIn, login } = useWallet();
 
-  if (PUBLIC.some((p) => p.test(pathname))) return <PhoneShell>{children}</PhoneShell>;
+  if (PUBLIC.some((p) => p.test(pathname))) return <AppShell>{children}</AppShell>;
 
   if (!ready) return <Booting />;
   if (!authenticated) return <Landing onLogin={login} canSignIn={canSignIn} />;
-  return <PhoneShell>{children}</PhoneShell>;
+  return <AppShell>{children}</AppShell>;
 }
 
 /**

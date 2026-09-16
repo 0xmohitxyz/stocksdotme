@@ -24,6 +24,7 @@ import { assertIsWalletNotTokenAccount, assetAta, readMintSafety } from "./token
 import { assertPriceSane, fetchReferencePrices, isUsEquityMarketOpen } from "./oracle.js";
 import { effectiveMultiplier, formatUsdc, parseUsdc, USDC_DECIMALS } from "./money.js";
 import { isStockHalted } from "./guards.js";
+import { recordPrices, readSeries } from "./priceHistory.js";
 import { transition, appendEvent } from "./transition.js";
 import {
   currencyToBytes32,
@@ -141,7 +142,7 @@ export async function buildQuote(
    * to compare.
    */
   const price = stock.isStablecoin
-    ? { referenceUsd: 1, dexUsd: 1, gapBps: 0, liquidityUsd: 0, updatedAt: new Date() }
+    ? { referenceUsd: 1, dexUsd: 1, gapBps: 0, liquidityUsd: 0, change24hPct: 0, updatedAt: new Date() }
     : (await fetchReferencePrices([stock.mint])).get(stock.mint);
 
   if (!price) {
@@ -531,15 +532,31 @@ export async function listStocksWithPrices() {
   const priced = STOCKS.filter((s) => !s.isStablecoin);
   const prices = await fetchReferencePrices(priced.map((s) => s.mint));
 
+  // Record what we just saw. The chart has no other source -- see
+  // lib/priceHistory.ts for why we keep our own.
+  void recordPrices(
+    priced
+      .map((s) => ({ stockId: s.id, priceUsd: prices.get(s.mint)?.referenceUsd ?? 0 }))
+      .filter((p) => p.priceUsd > 0)
+  );
+
+  const series = await readSeries(STOCKS.map((s) => s.id));
+
   return Promise.all(
     STOCKS.map(async (s) => {
-      const p = s.isStablecoin ? { referenceUsd: 1, gapBps: 0 } : prices.get(s.mint);
+      const p = s.isStablecoin
+        ? { referenceUsd: 1, gapBps: 0, change24hPct: 0 }
+        : prices.get(s.mint);
       return {
         id: s.id,
         symbol: s.symbol,
         name: s.name,
         priceUsd: p?.referenceUsd ?? null,
         gapBps: p?.gapBps ?? null,
+        // From the feed, so it is available immediately -- unlike the series,
+        // which only exists once we have been watching.
+        change24hPct: p?.change24hPct ?? null,
+        sparkline: series.get(s.id)?.points ?? [],
         liquidityUsd: s.liquidityUsd,
         maxOrderUsd: formatUsdc(maxOrderRawFor(s), 0),
         isStablecoin: s.isStablecoin ?? false,

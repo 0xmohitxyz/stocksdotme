@@ -25,6 +25,7 @@ import { environment } from "./env.js";
 import { STOCKS, mintFor, type Stock } from "./stocks.js";
 import { assetAta, usdcAta, readMintSafety } from "./token2022.js";
 import { fetchReferencePrices } from "./oracle.js";
+import { readSeries, recordPrices } from "./priceHistory.js";
 import { effectiveMultiplier, formatUsdc, uiSharesFromRaw, USDC_DECIMALS } from "./money.js";
 
 export interface Holding {
@@ -55,6 +56,19 @@ export interface Portfolio {
   usdc: { raw: string; display: string };
   /** SOL, because an empty wallet cannot pay for anything it later tries. */
   solLamports: string;
+  /**
+   * What these holdings would have been worth over the window, from prices we
+   * observed.
+   *
+   * Current holdings valued at historical prices -- NOT a record of what the
+   * account was actually worth, which would need every past balance and would
+   * be a different (and, for someone who has just bought, a much duller) chart.
+   * Empty until enough prices have been recorded; see lib/priceHistory.ts.
+   */
+  series: number[];
+  /** Move across the window, in dollars and percent. Null when unknown. */
+  changeUsd: number | null;
+  changePct: number | null;
   readAt: string;
 }
 
@@ -65,7 +79,10 @@ export interface Portfolio {
  * portfolio page is polled, four sequential RPC reads is four times the
  * latency, and public RPCs rate-limit.
  */
-export async function readPortfolio(walletAddress: string): Promise<Portfolio> {
+export async function readPortfolio(
+  walletAddress: string,
+  windowMs = 24 * 60 * 60 * 1000
+): Promise<Portfolio> {
   const conn = connection();
   const owner = new PublicKey(walletAddress);
   const env = environment();
@@ -151,6 +168,31 @@ export async function readPortfolio(walletAddress: string): Promise<Portfolio> {
   const usdcRaw = usdcInfo && usdcInfo.data.length >= 72 ? usdcInfo.data.readBigUInt64LE(64) : 0n;
   const solLamports = await conn.getBalance(owner, "confirmed").catch(() => 0);
 
+  // The series is only meaningful once every held asset has history; a partial
+  // sum would show the portfolio dropping as assets drop out of the window.
+  const histories = await readSeries(holdings.map((h) => h.stockId), windowMs);
+  const usable = holdings.filter((h) => (histories.get(h.stockId)?.points.length ?? 0) > 1);
+  const length = Math.min(...usable.map((h) => histories.get(h.stockId)!.points.length), Infinity);
+
+  const series: number[] = [];
+  if (usable.length > 0 && Number.isFinite(length) && length > 1) {
+    for (let i = 0; i < length; i++) {
+      let total = 0;
+      for (const h of usable) {
+        const asset = tracked.find((t) => t.stock.id === h.stockId);
+        const shares = Number(h.raw) / 10 ** (asset?.stock.decimals ?? 8);
+        total += shares * histories.get(h.stockId)!.points[i]!;
+      }
+      series.push(total);
+    }
+  }
+
+  const first = series[0];
+  const last = series[series.length - 1];
+  const changeUsd = first !== undefined && last !== undefined ? last - first : null;
+  const changePct =
+    first !== undefined && last !== undefined && first > 0 ? ((last - first) / first) * 100 : null;
+
   return {
     wallet: owner.toBase58(),
     totalUsd,
@@ -158,6 +200,9 @@ export async function readPortfolio(walletAddress: string): Promise<Portfolio> {
     holdings,
     usdc: { raw: usdcRaw.toString(), display: formatUsdc(usdcRaw) },
     solLamports: String(solLamports),
+    series,
+    changeUsd,
+    changePct,
     readAt: new Date().toISOString(),
   };
 }
