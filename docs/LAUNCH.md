@@ -49,6 +49,45 @@ fail in confusing ways.
 The rest of this guide is written for the VPS, because it is the version with
 the fewest moving parts.
 
+### You do not have to pay for any of this
+
+A rented server is the tidiest option, not a required one. Three free routes,
+in the order I would try them.
+
+**1. Just record on your own machine.** For the video, you do not need hosting
+at all. Run it the way you already do and record `localhost:3000`. Everything
+works there, including sign-in and the copy-address button — browsers treat
+`localhost` as a trusted address, so nothing is switched off the way it would
+be on a plain `http://` server.
+
+The only thing you lose is a link a judge can click. If the video is the
+submission, that costs you nothing.
+
+**2. Run it at home and open a door to it.** Cloudflare Tunnel is free and
+gives you a real `https://` address that points at the app on your own machine:
+
+```bash
+cloudflared tunnel --url http://localhost:3000
+```
+
+That prints a URL anyone can open. No server, no ports opened on your router,
+no certificate to set up. Add the printed address to Privy's allowed list
+(§8) and sign-in works too.
+
+The catch is honest and simple: it is up while your machine is up. Close the
+laptop and the link dies. Fine for a submission week, wrong for anything you
+want to leave running.
+
+**3. A genuinely free server.** Oracle Cloud's "always free" tier includes a
+small virtual machine at no cost and no time limit, and the rest of this guide
+works on it unchanged. Worth knowing: sign-up asks for a card, and the free
+machines are often out of stock in popular regions, so it can take a few tries.
+Google and Amazon have free tiers too, but theirs expire.
+
+**And if you do rent one**, it is about four to six dollars a month — Hetzner
+is the cheapest of the usual ones. That buys you a thing that stays up when
+your laptop does not, which is the only real difference.
+
 ### If you want Vercel anyway
 
 It is a port, not a deploy — but a smaller one than it looks, because most of
