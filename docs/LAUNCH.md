@@ -28,7 +28,7 @@ The shape of the app decides this, and it decides it narrowly.
 | **A domain with TLS** | §7 |
 | ~1 vCPU, 1 GB RAM | The worker polls on a 1.5s tick and does nothing between orders |
 
-**This rules out Vercel, Netlify, and anything serverless.** Not because the
+**As it stands this does not deploy to Vercel or Netlify.** Not because the
 Next app would not build — it would — but because there is nowhere for the
 worker to live and nowhere for the file to persist. Functions are killed between
 requests; the worker is a loop that must never stop.
@@ -48,6 +48,52 @@ fail in confusing ways.
 
 The rest of this guide is written for the VPS, because it is the version with
 the fewest moving parts.
+
+### If you want Vercel anyway
+
+It is a port, not a deploy — but a smaller one than it looks, because most of
+the work is already done. What is already fine:
+
+| | |
+| --- | --- |
+| The treasury key | `treasuryKeypair()` reads `SOLANA_TREASURY_SECRET` from the environment before it looks for a file |
+| Config | `env()` tolerates a missing `.env` and lets real environment variables win |
+| SQLite pragmas | `applyPragmas()` already no-ops when `DATABASE_URL` is not `file:` |
+| The schema | Written portable on purpose — no enums, no `Decimal`, `BigInt` for every raw amount |
+| Concurrency | Claiming is a guarded conditional update, so overlapping worker invocations are a non-event by design |
+| A single pass | `ONCE=1` already runs one tick and exits, and every decision lives in `lib/`, callable without a worker |
+
+What actually has to change:
+
+1. **A real database.** Postgres (Neon, Supabase, Vercel Postgres) or Turso.
+   Swap the `datasource` provider and regenerate the migrations. The schema
+   comment says this is a provider swap with no application changes, and
+   reading the code that looks right — but "looks right" is not "ran", so
+   budget a couple of hours and re-run `npm run check` and a full `dev:order`.
+2. **A cron route.** `app/api/cron/[job]/route.ts` behind a `CRON_SECRET`
+   bearer check, calling the same `tick()` and `sweep()` the worker calls. It
+   does not exist yet; it was in the original plan as a dead-worker backstop
+   and was never needed once there was a process to run.
+3. **Cron granularity, which is the real problem.** Vercel's minimum interval
+   is one minute, and Hobby is coarser than that. The whole purchase is ~30
+   seconds across five legs; if each leg waits for the next tick, a
+   thirty-second product becomes a five-minute one, and the speed is the thing
+   the demo is selling.
+
+   The fix is to make the cron handler **loop for most of its allowed duration**
+   — ~1.5s ticks until it is nearly out of time — rather than doing one pass.
+   A one-minute schedule then keeps several overlapping invocations alive
+   continuously, which is safe for exactly the reason above. That is a worker,
+   running on Vercel, wearing a hat.
+4. **Function duration.** The SSE route declares `maxDuration = 300`, and the
+   looping cron wants the same. Both need a plan whose ceiling allows it;
+   check the current limits, they move.
+
+So: possible, roughly a day, and it costs a paid plan. Worth it if you want the
+demo to outlive the box and stay up for free-ish afterwards. Not worth doing in
+the week you are recording — it replaces a known-good deployment with a port of
+the money path, and the failure mode of a half-migrated database is an order
+that takes someone's money and loses track of it.
 
 ---
 
