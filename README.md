@@ -64,6 +64,10 @@ npm run verify:delivery         # ask the chain, not our database
 npm run chaos -- --scenario paused --to <wallet>
 ```
 
+Full install, faucets and troubleshooting: [SETUP.md](SETUP.md). Putting it on
+a public URL and recording a demo: [docs/LAUNCH.md](docs/LAUNCH.md). Changing
+the contract, and why that is expensive: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ### Why SQLite
 
 The plan called for Postgres. This machine has neither Postgres nor Docker, and

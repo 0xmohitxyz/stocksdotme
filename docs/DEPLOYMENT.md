@@ -118,6 +118,10 @@ npm run dev:order -- --to <wallet>
 
 No contract involved. The app is a Next.js server plus a worker.
 
+For a public deployment end to end — host, TLS, systemd, Privy origins, and the
+verification gates before recording — see [LAUNCH.md](LAUNCH.md). What follows
+is the short version.
+
 ### Both processes are required
 
 ```bash

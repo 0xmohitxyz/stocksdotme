@@ -138,6 +138,9 @@ what the real answer is.
 
 ## 5. Demo preparation
 
+Shot list, recording setup, and what must never appear on screen:
+[LAUNCH.md](LAUNCH.md) §10. The script below is what you say over it.
+
 ### The 60-second script
 
 > Someone in Delhi wants to own Apple. Today that means a US brokerage account,
